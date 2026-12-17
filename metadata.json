@@ -1,0 +1,6 @@
+{
+  "name": "macOS 27 Golden Gate",
+  "description": "Liquid Glass Web OS with DuckDuckGo AI Browser, per-tab conversation memory, EDU Essay Studio, Mini AI Turbo 2.0, AI Catalog, Touch & Apple Pencil Sketchpad, and numeric Save/Resume codes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

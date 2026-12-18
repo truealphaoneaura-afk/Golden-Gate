@@ -29,9 +29,9 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - name: Install dependencies
-        run: npm install
+        run: npm install --legacy-peer-deps
       - name: Build
-        run: npm run build
+        run: npm run build -- --base=/Golden-Gate/
       - name: Setup Pages
         uses: actions/configure-pages@v6
       - name: Upload artifact

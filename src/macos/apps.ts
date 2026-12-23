@@ -9,14 +9,89 @@ import {
   CODER_TIER_CONFIG,
   CoderTierId,
   CODING_MODEL_ID,
+  GAMING_MODEL_ID,
+  ENGINE_X_TIER_CONFIG,
+  EngineXTierId,
   CatalogTool,
   EDU_PHRASE_RULES,
+  GIF_TIER_CONFIG,
+  IMAGE_MODEL_ID,
+  IMAGE_TIER_CONFIG,
+  MAX_STORED_CODE_CHARS,
+  MODEL_CATEGORY_TABS,
   SKETCH_COLORS,
   TRACKS,
+  VIDEO_TIER_CONFIG,
+  AUDIO_TIER_CONFIG,
+  formatAudioDuration,
+  ULTRA_STARTER_PROMPTS,
+  UltraDepthId,
+  GIF_ULTRA_STARTER_PROMPTS,
   WALLPAPERS,
+  getModelEntry,
+  getModelsByCategory,
 } from './constants';
 import { CODING_STARTER_PROMPTS } from './coder';
-import { BuildLoungeController, createBuildLounge, mountCoderTierPrompt, playArcadeTone } from './arcade';
+import { ENGINE_X_STARTER_PROMPTS } from './engineX';
+import {
+  IMAGE_STARTER_PROMPTS,
+  ImageReferencePayload,
+  ImageStudioSelection,
+  mountImageStudioPrompt,
+  renderImageResultBlock,
+  runImageStudioGeneration,
+  shouldPromptImageStudio,
+  snapshotImageItemToPng,
+} from './imager';
+import {
+  VIDEO_STARTER_PROMPTS,
+  VideoStudioSelection,
+  createVideoResearchPanel,
+  mountVideoStudioPrompt,
+  renderVideoResultBlock,
+  runVideoStudioGeneration,
+  shouldPromptVideoStudio,
+} from './video';
+import {
+  AUDIO_STARTER_PROMPTS,
+  AudioStudioSelection,
+  enablePlaybackAudioSession,
+  mountAudioStudioPrompt,
+  renderAudioResultBlock,
+  runAudioStudioGeneration,
+  shouldPromptAudioStudio,
+  synthesizeAmbientLoopWav,
+} from './audio';
+import {
+  UltraStreamHandle,
+  UltraWorkspaceController,
+  createEmptyUltraMeta,
+  getSavedUltraDepth,
+  getUltraHistory,
+  mountUltraDepthBar,
+  renderUltraWorkspace,
+  runUltraSearchStream,
+  setSavedUltraDepth,
+} from './ultra';
+import {
+  cancelGifUltraJob,
+  createInitialGifUltraMeta,
+  getGifUltraPrefs,
+  mountGifUltraControlStrip,
+  renderGifUltraCard,
+  runGifUltraPipeline,
+} from './gifUltra';
+import {
+  BuildLoungeController,
+  ResponseWaitPanelController,
+  createBuildLounge,
+  createResponseWaitPanel,
+  mountCoderTierPrompt,
+  mountEngineXTierPrompt,
+  openModelPickerPopover,
+  playArcadeTone,
+} from './arcade';
+import { mountGamingWorkspace } from './gamingAi';
 import {
   blitzCacheClear,
   blitzLookupInstantPack,
@@ -27,19 +102,41 @@ import {
   ddgBuildRecheckBar,
   ddgBuildTelemetryBar,
   describeConvMemoryUI,
-  extractContentKeywords,
   extractWebTopic,
   fetchBestWikiMatch,
-  filterRelevantHNHits,
-  HNHit,
   maiSafeMath,
   maiUnitConvert,
   normalizeQuestionTypos,
   runUnifiedAI,
   saveAIToNotes,
   shouldPromptCoderTier,
+  shouldPromptEngineXTier,
   syncAllInlineLevelBars,
+  WikiSummary,
 } from './ai';
+import {
+  getBooksSciencePage,
+  getForumsPodcastsPage,
+  getImageResultsPage,
+  getIndexedPageFallback,
+  getNewsResultsPage,
+  getShoppingResultsPage,
+  getSurpriseVideo,
+  getVideoResultsPage,
+  getWebResultsPage,
+  INDEX_COUNTS,
+  LiveSearchPayload,
+  VideoFilterKind,
+} from './searchIndex';
+import {
+  fetchLiveShorts,
+  formatShortViews,
+  getCachedRealShorts,
+  LiveShortItem,
+  mountYtShortsFeed,
+  TOTAL_SHORTS_COUNT,
+  YtShortsController,
+} from './shorts';
 import { generateResumeCode, mountResumeUI, openResumeModal, resumeFromCode } from './resume';
 import {
   calcState,
@@ -59,8 +156,16 @@ import {
   eduState,
   EduSource,
   finderState,
+  GeneratedImageItem,
   inputState,
   isCodingModelSelected,
+  isEngineXModelSelected,
+  isImageModelSelected,
+  isVideoModelSelected,
+  isAudioModelSelected,
+  isUltraModelSelected,
+  isGifUltraModelSelected,
+  isGamingModelSelected,
   isTouchActive,
   maiSession,
   maiStats,
@@ -242,10 +347,18 @@ export function ddgResolveInput(raw: string): string {
   if (!v) return 'ddg://home';
   if (/^ddg:\/\//i.test(v)) return v;
   if (/^!w\s+/i.test(v)) return 'ddg://search?q=' + encodeURIComponent(v.slice(3).trim());
+  if (/^!(?:img|images)\s+/i.test(v)) return 'ddg://search?cat=images&q=' + encodeURIComponent(v.replace(/^!(?:img|images)\s+/i, '').trim());
+  if (/^!(?:hn|news)\s+/i.test(v)) return 'ddg://search?cat=news&q=' + encodeURIComponent(v.replace(/^!(?:hn|news)\s+/i, '').trim());
+  if (/^!(?:vid|videos|yt|youtube)\s+/i.test(v))
+    return 'ddg://search?cat=videos&q=' + encodeURIComponent(v.replace(/^!(?:vid|videos|yt|youtube)\s+/i, '').trim());
+  if (/^!shop\s+/i.test(v)) return 'ddg://search?cat=shopping&q=' + encodeURIComponent(v.slice(6).trim());
+  if (/^!books\s+/i.test(v)) return 'ddg://search?cat=books&q=' + encodeURIComponent(v.slice(7).trim());
+  if (/^!forums\s+/i.test(v)) return 'ddg://search?cat=forums&q=' + encodeURIComponent(v.slice(8).trim());
   if (/^!gh\s+/i.test(v)) return 'ddg://search?cat=code&q=' + encodeURIComponent(v.slice(4).trim());
-  if (/^!hn\s+/i.test(v)) return 'ddg://search?cat=news&q=' + encodeURIComponent(v.slice(4).trim());
   if (/^!map\s+/i.test(v)) return 'ddg://search?cat=maps&q=' + encodeURIComponent(v.slice(5).trim());
   if (/^!ai\s+/i.test(v)) return 'ddg://ai?q=' + encodeURIComponent(v.slice(4).trim());
+  if (/^!gaming(?:\s+|$)/i.test(v)) return 'ddg://ai?tab=gaming' + (v.replace(/^!gaming/i, '').trim() ? '&q=' + encodeURIComponent(v.replace(/^!gaming/i, '').trim()) : '');
+  if (/^!shorts$/i.test(v)) return 'ddg://shorts';
   if (/^!edu(?:\s+|$)/i.test(v)) return 'ddg://edu?q=' + encodeURIComponent(v.replace(/^!edu/i, '').trim());
   if (/^!catalog(?:\s+|$)/i.test(v)) return 'ddg://catalog?q=' + encodeURIComponent(v.replace(/^!catalog/i, '').trim());
   if (/^!weather$/i.test(v)) return 'ddg://weather';
@@ -271,6 +384,8 @@ export function ddgNav(raw: string, replaceTop = false): void {
   t.url = url;
   t.title = url.startsWith('ddg://home')
     ? 'DuckDuckGo'
+    : url.startsWith('ddg://gaming') || (url.startsWith('ddg://ai') && url.includes('tab=gaming'))
+    ? 'Gaming AI'
     : url.startsWith('ddg://ai')
     ? 'AI Chat'
     : url.startsWith('ddg://edu')
@@ -375,62 +490,662 @@ export function ddgRenderChrome(): void {
   }
 }
 
+let activeDdgShortsCtrl: ReturnType<typeof mountYtShortsFeed> | null = null;
+const LIVE_SEARCH_CACHE = new Map<string, LiveSearchPayload & { wiki: WikiSummary | null }>();
+
+let activeDdgUltraStream: UltraStreamHandle | null = null;
+const activeUltraControllers = new WeakMap<ChatMessage, UltraWorkspaceController>();
+const activeGifUltraAborts = new WeakMap<ChatMessage, AbortController>();
+const activeUltraStreams = new WeakMap<ChatMessage, UltraStreamHandle>();
+
 export function ddgRender(): void {
   const vp = document.getElementById('ddg-vp');
   const t = ddgActive();
   if (!vp || !t) return;
+  activeDdgShortsCtrl?.destroy();
+  activeDdgShortsCtrl = null;
+  activeDdgUltraStream?.abort();
+  activeDdgUltraStream = null;
+
   const url = t.url || 'ddg://home';
   const [base, qs = ''] = url.split('?');
   const params = new URLSearchParams(qs);
   if (base === 'ddg://home') ddgRenderHome(vp);
-  else if (base === 'ddg://search') void ddgRenderSearch(vp, params.get('q') || '', params.get('cat') || 'all');
-  else if (base === 'ddg://ai') ddgRenderAIChat(vp, params.get('q') || '');
-  else if (base === 'ddg://weather') void ddgRenderWeather(vp);
+  else if (base === 'ddg://ultra') {
+    const dRaw = params.get('depth');
+    const depth: UltraDepthId =
+      dRaw === 'fast' || dRaw === 'deep' || dRaw === 'exhaustive' ? dRaw : getSavedUltraDepth();
+    ddgRenderUltraSearch(vp, params.get('q') || '', depth);
+  } else if (base === 'ddg://search') {
+    const pageNum = Math.max(1, parseInt(params.get('page') || '1', 10) || 1);
+    const filter = params.get('filter') || 'all';
+    const cat = params.get('cat') || 'all';
+    if (cat === 'ultra') {
+      const dRaw = params.get('depth');
+      const depth: UltraDepthId =
+        dRaw === 'fast' || dRaw === 'deep' || dRaw === 'exhaustive' ? dRaw : getSavedUltraDepth();
+      ddgRenderUltraSearch(vp, params.get('q') || '', depth);
+    } else {
+      void ddgRenderSearch(vp, params.get('q') || '', cat, pageNum, filter);
+    }
+  } else if (base === 'ddg://ai' || base === 'ddg://gaming') {
+    const forcedTab = base === 'ddg://gaming' ? 'gaming' : params.get('tab');
+    ddgRenderAIChat(vp, params.get('q') || '', forcedTab === 'gaming' ? 'gaming' : forcedTab === 'chat' ? 'chat' : undefined);
+  } else if (base === 'ddg://shorts') {
+    vp.innerHTML = '';
+    const box = mk('div', 'ddg-sr-wrap ddg-shorts-page');
+    const hdr = mk('div', 'ddg-live-topbar');
+    hdr.append(mk('span', 'ddg-live-host', '▶ 5,000,000,000 YT Shorts Feed'));
+    const homeB = mk('button', 'btn', '← Home');
+    homeB.style.cssText = 'padding:2px 8px;font-size:11px;';
+    homeB.onclick = () => ddgNav('ddg://home');
+    hdr.appendChild(homeB);
+    const host = mk('div', 'ddg-shorts-host');
+    box.append(hdr, host);
+    vp.appendChild(box);
+    const initialPos = Math.max(0, parseInt(params.get('pos') || '0', 10) || 0);
+    const initialQuery = params.get('q') || '';
+    const initialYoutubeId = params.get('yt') || '';
+    activeDdgShortsCtrl = mountYtShortsFeed({ host, initialPos, initialQuery, initialYoutubeId });
+  } else if (base === 'ddg://weather') void ddgRenderWeather(vp);
   else if (base === 'ddg://breakout') ddgRenderBreakout(vp);
   else if (base === 'ddg://settings') ddgRenderSettings(vp);
   else if (base === 'ddg://edu') eduMountUI(vp, params.get('q') || '');
   else if (base === 'ddg://catalog') aicMountUI(vp, params.get('q') || '');
-  else {
-    vp.innerHTML = '';
-    const box = mk('div', 'ddg-home');
-    const card = mk('div', 'ddg-res-card');
-    card.append(
-      mk('h3', '', aicHostOf(url) || url),
-      mk('p', 'ddg-snippet', 'Most external sites block embedded preview frames. Use Reader Mode or open in a browser tab.')
-    );
-    const row = mk('div');
-    row.style.cssText = 'display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;';
-    const rd = mk('button', 'btn btn-accent', 'Open Reader View');
-    rd.onclick = () => ddgOpenReader(url);
-    const ext = mk('a', 'btn btn-ddg', 'Open Site ↗');
-    ext.href = aicSafeHttpUrl(url) || '#';
-    ext.target = '_blank';
-    ext.rel = 'noopener noreferrer';
-    ext.style.textDecoration = 'none';
-    row.append(rd, ext);
-    card.appendChild(row);
-    box.appendChild(card);
-    vp.appendChild(box);
+  else void ddgRenderLivePage(vp, url);
+}
+
+interface ProxiedSiteResponse {
+  ok: boolean;
+  status?: number;
+  finalUrl?: string;
+  title?: string;
+  description?: string;
+  sanitizedHtml?: string;
+  readerText?: string;
+  links?: Array<{ title: string; url: string }>;
+  fallbackMode?: boolean;
+  error?: string;
+}
+
+function extractYouTubeId(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.replace(/^www\./, '').toLowerCase();
+    if (host === 'youtu.be') {
+      const id = u.pathname.replace(/^\/+/, '').split('/')[0];
+      return /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : '';
+    }
+    if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtube-nocookie.com') {
+      const v = u.searchParams.get('v') || '';
+      if (/^[a-zA-Z0-9_-]{11}$/.test(v)) return v;
+      const m = u.pathname.match(/^\/(?:embed|shorts|live)\/([a-zA-Z0-9_-]{11})/);
+      if (m) return m[1];
+    }
+  } catch {
+    // ignore
   }
+  return '';
+}
+
+function extractArchiveId(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.replace(/^www\./, '').toLowerCase();
+    if (host === 'archive.org') {
+      const m = u.pathname.match(/^\/(?:details|embed)\/([^/?#]+)/);
+      if (m && /^[a-zA-Z0-9._-]{2,120}$/.test(decodeURIComponent(m[1]))) return decodeURIComponent(m[1]);
+    }
+  } catch {
+    // ignore
+  }
+  return '';
+}
+
+async function ddgRenderLivePage(vp: HTMLElement, rawUrl: string): Promise<void> {
+  const safeTarget = aicSafeHttpUrl(rawUrl) || rawUrl;
+
+  // Handle YouTube watch/shorts/search/home URLs natively inside the browser tab (avoid YouTube SSR skeleton shell)
+  const ytId = extractYouTubeId(safeTarget);
+  const archId = extractArchiveId(safeTarget);
+  try {
+    const parsedU = new URL(safeTarget);
+    const hName = parsedU.hostname.replace(/^www\./, '').toLowerCase();
+    const isYtHost = hName === 'youtube.com' || hName === 'm.youtube.com' || hName === 'youtu.be' || hName === 'youtube-nocookie.com';
+    if (isYtHost && !ytId) {
+      if (parsedU.pathname === '/results') {
+        const sq = parsedU.searchParams.get('search_query') || 'all topics';
+        await ddgRenderSearch(vp, sq, 'videos', 1, 'all');
+        return;
+      }
+      const cleanPath = parsedU.pathname.replace(/\/+$/, '').toLowerCase();
+      let initialTab: 'home' | 'shorts' | 'search' = 'home';
+      let initialTopicId = 'all_topics';
+      let initialQuery = 'all topics';
+      if (cleanPath.startsWith('/shorts')) {
+        initialTab = 'shorts';
+      } else if (cleanPath.includes('trending')) {
+        initialTopicId = 'trending';
+      } else if (cleanPath === '/gaming') {
+        initialTopicId = 'gaming';
+      } else if (cleanPath === '/music') {
+        initialTopicId = 'music';
+      } else if (/^\/(@|c\/|user\/|channel\/)/.test(parsedU.pathname)) {
+        const seg = decodeURIComponent(parsedU.pathname.replace(/^\/(@|c\/|user\/|channel\/)?/, '').split('/')[0] || '').trim();
+        if (seg) {
+          initialTab = 'search';
+          initialQuery = seg.replace(/[-_]+/g, ' ');
+        }
+      }
+      const t = ddgActive();
+      if (t) {
+        t.title = initialTab === 'shorts' ? 'YouTube Shorts' : 'YouTube';
+        ddgRenderChrome();
+      }
+      ddgProg(100);
+      mountYouTube(vp, {
+        initialTab,
+        initialTopicId,
+        initialQuery,
+        externalUrl: safeTarget,
+      });
+      return;
+    }
+  } catch {
+    // ignore
+  }
+
+  // Handle YouTube Watch / Shorts / Embed & Internet Archive Video URLs natively inside the browser tab
+  if (ytId || archId) {
+    ddgProg(65);
+    const fallbackMeta = getIndexedPageFallback(safeTarget);
+    const host = ytId ? 'youtube.com' : 'archive.org';
+    const initialTitle = fallbackMeta?.title || (ytId ? `YouTube Video (${ytId})` : `Archive Video (${archId})`);
+
+    const t = ddgActive();
+    if (t) {
+      t.title = initialTitle.slice(0, 24);
+      ddgRenderChrome();
+    }
+
+    vp.innerHTML = '';
+    const shell = mk('div', 'ddg-live-shell');
+    const bar = mk('div', 'ddg-live-bar');
+    const leftInfo = mk('div', 'ddg-live-info');
+    const titleSpan = mk('span', 'ddg-live-title-txt', initialTitle);
+    leftInfo.append(mk('span', 'ddg-live-shield', '▶️'), mk('span', 'ddg-live-host', host), titleSpan);
+
+    const acts = mk('div', 'ddg-live-acts');
+    const extLink = mk('a', 'btn btn-ddg', 'Open External ↗');
+    extLink.href = safeTarget;
+    extLink.target = '_blank';
+    extLink.rel = 'noopener noreferrer';
+    extLink.style.cssText = 'padding:3px 9px;font-size:11px;text-decoration:none;';
+    const shortsB = mk('button', 'btn', '▶ 5B Shorts');
+    shortsB.style.cssText = 'padding:3px 9px;font-size:11px;';
+    shortsB.onclick = () => ddgNav('ddg://shorts');
+    acts.append(shortsB, extLink);
+    bar.append(leftInfo, acts);
+
+    const contentArea = mk('div', 'ddg-live-content');
+    const playerWrap = mk('div', 'ddg-tab-vid-wrap');
+    const stage = mk('div', 'ddg-tab-vid-stage');
+    stage.innerHTML = `<div class="ddg-tab-vid-loading">Loading MP4 video stream…</div>`;
+    const metaBox = mk('div', 'ddg-tab-vid-meta');
+    metaBox.innerHTML = `<h3>${esc(initialTitle)}</h3><p>${esc(fallbackMeta?.summary || 'Streaming live video inside DuckDuckGo browser tab.')}</p>`;
+    playerWrap.append(stage, metaBox);
+    contentArea.appendChild(playerWrap);
+    shell.append(bar, contentArea);
+    vp.appendChild(shell);
+
+    const mountYtFrame = (embedSrc: string) => {
+      if (!stage.isConnected) return;
+      stage.innerHTML = '';
+      const ifr = document.createElement('iframe');
+      ifr.src = embedSrc;
+      ifr.className = 'ddg-real-iframe';
+      ifr.allowFullscreen = true;
+      ifr.setAttribute('allow', 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share');
+      ifr.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+      stage.appendChild(ifr);
+    };
+
+    try {
+      const qsParts: string[] = [];
+      if (ytId) qsParts.push(`youtubeId=${encodeURIComponent(ytId)}`);
+      if (archId) qsParts.push(`archiveId=${encodeURIComponent(archId)}`);
+      if (fallbackMeta?.title) qsParts.push(`q=${encodeURIComponent(fallbackMeta.title)}`);
+      const r = await fetch(`/api/video/resolve?${qsParts.join('&')}`);
+      const info = (await r.json()) as {
+        ok?: boolean;
+        streamUrl?: string;
+        mp4Url?: string;
+        embedUrl?: string;
+        thumbnailUrl?: string;
+        title?: string;
+        channel?: string;
+      };
+      ddgProg(100);
+      if (!stage.isConnected) return;
+
+      if (info.title) {
+        titleSpan.textContent = info.title;
+        metaBox.querySelector('h3')!.textContent = info.title;
+        if (info.channel) {
+          metaBox.querySelector('p')!.textContent = `${info.channel} · ${fallbackMeta?.summary || 'Streaming real MP4 video in browser tab.'}`;
+        }
+      }
+
+      if (ytId && info.embedUrl) {
+        const ytBtn = mk('button', 'btn', '▶ YT Frame');
+        ytBtn.style.cssText = 'padding:3px 9px;font-size:11px;';
+        ytBtn.onclick = () => mountYtFrame(info.embedUrl!);
+        acts.prepend(ytBtn);
+      }
+
+      stage.innerHTML = '';
+      const primarySrc = info.streamUrl || info.mp4Url || '';
+      if (primarySrc) {
+        const vid = document.createElement('video');
+        vid.preload = 'auto';
+        if (info.thumbnailUrl || ytId) {
+          vid.poster = info.thumbnailUrl || `/api/video/thumb?youtubeId=${encodeURIComponent(ytId)}`;
+        }
+        vid.src = primarySrc;
+        vid.controls = true;
+        vid.autoplay = true;
+        vid.playsInline = true;
+        vid.className = 'ddg-real-video';
+        let triedAlt = false;
+        vid.onerror = () => {
+          if (!triedAlt && info.mp4Url && vid.src !== info.mp4Url) {
+            triedAlt = true;
+            vid.src = info.mp4Url;
+            return;
+          }
+          if (!stage.isConnected) return;
+          stage.innerHTML = `<div class="ddg-tab-vid-loading">Video stream unavailable on this network. Use Open External ↗ or 5B Shorts.</div>`;
+        };
+        stage.appendChild(vid);
+      } else if (archId) {
+        mountYtFrame(`https://archive.org/embed/${encodeURIComponent(archId)}`);
+      } else {
+        stage.innerHTML = `<div class="ddg-tab-vid-loading">No direct video stream found for this clip. Try another search result or 5B Shorts.</div>`;
+      }
+    } catch {
+      ddgProg(100);
+      if (!stage.isConnected) return;
+      stage.innerHTML = `<div class="ddg-tab-vid-loading">Video stream could not load right now. Try 5B Shorts or another video.</div>`;
+    }
+    return;
+  }
+
+  ddgProg(35);
+  vp.innerHTML = `<div class="ddg-live-shell"><div class="ddg-live-bar"><span>🌐 Loading ${esc(aicHostOf(safeTarget) || safeTarget)}…</span></div><div class="ddg-home" style="padding:18px;"><div class="skel" style="height:28px;width:48%;"></div><div class="skel"></div><div class="skel" style="width:88%;"></div><div class="skel" style="width:74%;"></div></div></div>`;
+
+  let fetched: ProxiedSiteResponse | null = null;
+  try {
+    const r = await fetch(`/api/browser/fetch?url=${encodeURIComponent(safeTarget)}`);
+    fetched = (await r.json()) as ProxiedSiteResponse;
+  } catch {
+    fetched = null;
+  }
+  ddgProg(100);
+  if (!vp.isConnected) return;
+
+  const fallbackMeta = getIndexedPageFallback(safeTarget);
+  const resolvedUrl = fetched?.finalUrl || safeTarget;
+  const host = aicHostOf(resolvedUrl) || resolvedUrl;
+  const pageTitle = fetched?.title || fallbackMeta?.title || host;
+
+  const t = ddgActive();
+  if (t && pageTitle) {
+    t.title = pageTitle.slice(0, 24);
+    ddgRenderChrome();
+  }
+
+  vp.innerHTML = '';
+  const shell = mk('div', 'ddg-live-shell');
+  const bar = mk('div', 'ddg-live-bar');
+
+  const leftInfo = mk('div', 'ddg-live-info');
+  leftInfo.append(
+    mk('span', 'ddg-live-shield', '🛡️'),
+    mk('span', 'ddg-live-host', host),
+    mk('span', 'ddg-live-title-txt', pageTitle)
+  );
+
+  const acts = mk('div', 'ddg-live-acts');
+  const hasLiveHtml = Boolean(fetched?.ok && fetched.sanitizedHtml && !fetched.fallbackMode);
+  const linksList = fetched?.links || [];
+
+  let activeView: 'live' | 'reader' | 'links' = hasLiveHtml ? 'live' : 'reader';
+  const liveBtn = mk('button', 'ddg-mini-tab' + (activeView === 'live' ? ' active' : ''), 'Live Page');
+  const readerBtn = mk('button', 'ddg-mini-tab' + (activeView === 'reader' ? ' active' : ''), 'Reader Mode');
+  const linksBtn = mk('button', 'ddg-mini-tab', `Links (${linksList.length})`);
+  const eduBtn = mk('button', 'btn', '🎓 EDU');
+  eduBtn.style.cssText = 'padding:3px 8px;font-size:11px;';
+  const extLink = mk('a', 'btn btn-ddg', 'Open External ↗');
+  extLink.href = aicSafeHttpUrl(resolvedUrl) || '#';
+  extLink.target = '_blank';
+  extLink.rel = 'noopener noreferrer';
+  extLink.style.cssText = 'padding:3px 9px;font-size:11px;text-decoration:none;';
+
+  if (hasLiveHtml) acts.append(liveBtn, readerBtn, linksBtn, eduBtn, extLink);
+  else acts.append(readerBtn, linksBtn, eduBtn, extLink);
+
+  bar.append(leftInfo, acts);
+  shell.appendChild(bar);
+
+  const contentArea = mk('div', 'ddg-live-content');
+  shell.appendChild(contentArea);
+  vp.appendChild(shell);
+
+  const readerMarkdown = (() => {
+    if (fetched?.ok && fetched.readerText) return fetched.readerText;
+    if (fallbackMeta) {
+      const secs = fallbackMeta.sections.map((s) => `## ${s.heading}\n\n${s.body}`).join('\n\n');
+      return `# ${fallbackMeta.title}\n\n*Source: ${fallbackMeta.domain}*\n\n${fallbackMeta.summary}\n\n${secs}`;
+    }
+    return `### Could not extract full live HTML for ${host}\n\n${fetched?.error || 'This website restricts automated server previews.'}\n\nUse **Open External ↗** above to open the live site directly in a browser tab.`;
+  })();
+
+  eduBtn.onclick = () => {
+    eduImportWebSource({
+      topic: pageTitle,
+      title: pageTitle,
+      url: resolvedUrl,
+      snippet: readerMarkdown.slice(0, 360),
+      kind: 'Web',
+    });
+  };
+
+  const renderMode = (mode: 'live' | 'reader' | 'links') => {
+    activeView = mode;
+    liveBtn.classList.toggle('active', mode === 'live');
+    readerBtn.classList.toggle('active', mode === 'reader');
+    linksBtn.classList.toggle('active', mode === 'links');
+    contentArea.innerHTML = '';
+
+    if (mode === 'live' && fetched?.sanitizedHtml) {
+      const frame = document.createElement('iframe');
+      frame.className = 'ddg-live-frame';
+      frame.setAttribute('sandbox', 'allow-same-origin');
+      frame.setAttribute('referrerpolicy', 'no-referrer');
+      frame.srcdoc = fetched.sanitizedHtml;
+      frame.onload = () => {
+        try {
+          const doc = frame.contentDocument;
+          if (!doc) return;
+          doc.addEventListener('click', (ev) => {
+            const target = ev.target as HTMLElement | null;
+            const anchor = target?.closest('a') as HTMLAnchorElement | null;
+            if (!anchor) return;
+            const href = anchor.getAttribute('href') || '';
+            if (!href || href.startsWith('#')) return;
+            ev.preventDefault();
+            const safe = aicSafeHttpUrl(href);
+            if (safe) ddgNav(safe);
+          });
+        } catch {
+          // ignore cross-origin guard
+        }
+      };
+      contentArea.appendChild(frame);
+      return;
+    }
+
+    if (mode === 'links') {
+      const box = mk('div', 'ddg-home');
+      const allLinks = linksList.length
+        ? linksList
+        : fallbackMeta?.relatedUrls.map((r) => ({ title: r.label, url: r.url })) || [];
+      if (!allLinks.length) {
+        box.appendChild(mk('div', 'ddg-res-card', 'No outbound hyperlinks extracted from this page.'));
+      } else {
+        allLinks.forEach((lk) => {
+          const card = mk('div', 'ddg-res-card');
+          const a = mk('a', 'ddg-res-title', lk.title);
+          a.onclick = () => ddgNav(lk.url);
+          card.append(mk('div', 'ddg-res-domain', aicHostOf(lk.url) || lk.url), a);
+          box.appendChild(card);
+        });
+      }
+      contentArea.appendChild(box);
+      return;
+    }
+
+    const sh = mk('div', 'reader-shell');
+    if (fetched?.fallbackMode || !hasLiveHtml) {
+      const note = mk('div', 'ddg-live-note', hasLiveHtml ? 'Reader Mode view' : `Live Reader View (${host})`);
+      sh.appendChild(note);
+    }
+    const art = mk('div', 'reader-article');
+    art.appendChild(renderSafeMarkdown(readerMarkdown));
+    if (fallbackMeta?.relatedUrls?.length) {
+      const relWrap = mk('div');
+      relWrap.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;padding-top:10px;border-top:0.5px solid var(--border-subtle);';
+      fallbackMeta.relatedUrls.forEach((ru) => {
+        const b = mk('button', 'btn btn-accent', ru.label + ' →');
+        b.style.cssText = 'padding:5px 11px;font-size:11.5px;';
+        b.onclick = () => ddgNav(ru.url);
+        relWrap.appendChild(b);
+      });
+      art.appendChild(relWrap);
+    }
+    sh.appendChild(art);
+    contentArea.appendChild(sh);
+  };
+
+  liveBtn.onclick = () => renderMode('live');
+  readerBtn.onclick = () => renderMode('reader');
+  linksBtn.onclick = () => renderMode('links');
+  renderMode(activeView);
+}
+
+const HOME_FEED_TOPICS: Array<{ id: string; label: string; query: string; liveQuery?: string }> = [
+  { id: 'all_topics', label: 'All Topics', query: 'all topics', liveQuery: 'science nature music gaming' },
+  { id: 'trending', label: 'Trending', query: 'trending', liveQuery: 'science nature documentary' },
+  { id: 'space', label: 'Science & Space', query: 'solar eclipse nasa space' },
+  { id: 'gaming', label: 'Gaming', query: 'minecraft speedrun gaming' },
+  { id: 'tech', label: 'Tech & Coding', query: 'computer programming engineering' },
+  { id: 'music', label: 'Music & Live', query: 'instrumental music concert' },
+  { id: 'nature', label: 'Nature & Wildlife', query: 'ocean wildlife nature' },
+  { id: 'cooking', label: 'Cooking & Food', query: 'cooking street food recipe' },
+  { id: 'cars', label: 'Cars & Sports', query: 'motorsport racing extreme sports' },
+  { id: 'history', label: 'History & Art', query: 'ancient history filmmaking art' },
+];
+
+const HOME_LIVE_VIDEOS_CACHE = new Map<string, LiveSearchPayload['videos']>();
+
+function buildMediaDiscoverySections({
+  onOpenShorts,
+  onOpenAllVideos,
+  initialTopicId = 'all_topics',
+}: {
+  onOpenShorts: (pos: number, youtubeId?: string) => void;
+  onOpenAllVideos: (topicQuery: string) => void;
+  initialTopicId?: string;
+}): HTMLElement {
+  const wrap = mk('div', 'ddg-media-hub');
+
+  // 1. Featured Real YouTube Shorts Strip (zero fake/synthetic cards)
+  const shortsSec = mk('section', 'ddg-hub-sec');
+  const shortsHdr = mk('div', 'ddg-hub-hdr');
+  const shortsTitle = mk('div', 'ddg-hub-title', `▶ Real YouTube Shorts (${TOTAL_SHORTS_COUNT.toLocaleString()} Feed)`);
+  const allShortsBtn = mk('button', 'ddg-link-btn', 'Watch All 5,000,000,000 Real Shorts →');
+  allShortsBtn.type = 'button';
+  allShortsBtn.onclick = () => onOpenShorts(0);
+  shortsHdr.append(shortsTitle, allShortsBtn);
+  shortsSec.appendChild(shortsHdr);
+
+  const shortsStrip = mk('div', 'ddg-home-shorts-strip');
+  const renderRealShortsStrip = (items: LiveShortItem[]) => {
+    shortsStrip.innerHTML = '';
+    if (!items.length) {
+      for (let i = 0; i < 8; i++) {
+        const sk = mk('div', 'ddg-home-short-card ddg-home-short-skel');
+        sk.append(mk('div', 'ddg-home-short-stage skel'), mk('div', 'skel', ''));
+        shortsStrip.appendChild(sk);
+      }
+      return;
+    }
+    items.slice(0, 14).forEach((live, idx) => {
+      const card = mk('button', 'ddg-home-short-card') as HTMLButtonElement;
+      card.type = 'button';
+      const creatorLabel =
+        live.creator && live.creator !== 'YouTube Creator' && live.creator !== 'YouTube Short'
+          ? live.creator
+          : '@YouTube';
+      card.title = `${live.title} — ${creatorLabel}`;
+
+      const stage = mk('div', 'ddg-home-short-stage');
+      const img = document.createElement('img');
+      img.className = 'ddg-home-short-img';
+      img.src = live.thumb;
+      img.alt = live.title;
+      img.loading = 'lazy';
+      img.referrerPolicy = 'no-referrer';
+      img.onerror = () => {
+        img.style.display = 'none';
+      };
+      const scrim = mk('div', 'ddg-home-short-scrim');
+      const playMark = mk('span', 'ddg-home-short-play', '▶');
+      stage.append(img, scrim, playMark);
+
+      const meta = mk('div', 'ddg-home-short-meta');
+      meta.append(
+        mk('div', 'ddg-home-short-t', live.title),
+        mk('div', 'ddg-home-short-m', `${creatorLabel} · ${formatShortViews(live.views)}`)
+      );
+      card.append(stage, meta);
+      card.onclick = () => onOpenShorts(idx, live.youtubeId);
+      shortsStrip.appendChild(card);
+    });
+  };
+
+  const cachedShorts = getCachedRealShorts('all', '');
+  renderRealShortsStrip(cachedShorts);
+  if (!cachedShorts.length) {
+    void fetchLiveShorts({ category: 'all', batch: 0 }).then((items) => {
+      if (!shortsStrip.isConnected) return;
+      if (items.length) renderRealShortsStrip(items);
+      else {
+        shortsStrip.innerHTML = '';
+        shortsStrip.appendChild(mk('div', 'ddg-count-meta', 'Real YouTube Shorts are loading — tap Watch All above to open the feed.'));
+      }
+    });
+  }
+  shortsSec.appendChild(shortsStrip);
+  wrap.appendChild(shortsSec);
+
+  // 2. Trending & Playable Videos Grid
+  let activeTopic = HOME_FEED_TOPICS.find((t) => t.id === initialTopicId) || HOME_FEED_TOPICS[0];
+  const vidSec = mk('section', 'ddg-hub-sec');
+  const vidHdr = mk('div', 'ddg-hub-hdr');
+  const vidTitle = mk('div', 'ddg-hub-title', `🎬 Playable Videos (${INDEX_COUNTS.videos.toLocaleString()}+ · All Topics)`);
+  const vidHdrActs = mk('div', 'ddg-hub-acts');
+  const surpriseBtn = mk('button', 'btn btn-accent', '🎲 Surprise Video');
+  surpriseBtn.type = 'button';
+  surpriseBtn.style.cssText = 'padding:4px 10px;font-size:11.5px;';
+  surpriseBtn.onclick = () => ddgOpenVideoPlayer(getSurpriseVideo(activeTopic.query));
+  const allVidBtn = mk('button', 'ddg-link-btn', 'See All 10,000,000,000+ Videos →');
+  allVidBtn.type = 'button';
+  allVidBtn.onclick = () => onOpenAllVideos(activeTopic.query);
+  vidHdrActs.append(surpriseBtn, allVidBtn);
+  vidHdr.append(vidTitle, vidHdrActs);
+  vidSec.appendChild(vidHdr);
+
+  const catRow = mk('div', 'ddg-subfilters');
+  catRow.style.marginBottom = '10px';
+  const grid = mk('div', 'ddg-vid-grid');
+  const catBtns: Record<string, HTMLButtonElement> = {};
+
+  const renderGrid = () => {
+    grid.innerHTML = '';
+    const liveVids = HOME_LIVE_VIDEOS_CACHE.get(activeTopic.query) || [];
+    const pageData = getVideoResultsPage(activeTopic.query, 1, liveVids, 'all');
+    pageData.items.slice(0, 12).forEach((v) => {
+      const card = mk('div', 'ddg-vid-card');
+      const thumbWrap = mk('div', 'ddg-vid-thumb');
+      const im = mk('img');
+      im.src = v.thumb;
+      im.alt = v.title;
+      im.loading = 'lazy';
+      im.referrerPolicy = 'no-referrer';
+      im.onerror = () => {
+        im.src = makeFallbackSvgData(`▶ ${v.title.slice(0, 22)}`, '#1e293b', '#ef4444');
+      };
+      thumbWrap.append(im, mk('span', 'ddg-vid-dur', v.duration));
+      const info = mk('div', 'ddg-vid-info');
+      info.append(
+        mk('div', 'ddg-vid-t', v.title),
+        mk('div', 'ddg-vid-m', `${v.channel} · ${v.viewsLabel} · ${v.qualityLabel}`)
+      );
+      card.append(thumbWrap, info);
+      card.onclick = () => ddgOpenVideoPlayer(v);
+      grid.appendChild(card);
+    });
+  };
+
+  const hydrateTopic = async (topic: { query: string; liveQuery?: string }) => {
+    if (HOME_LIVE_VIDEOS_CACHE.has(topic.query)) return;
+    try {
+      const fetchQ = topic.liveQuery || topic.query;
+      const r = await fetch(`/api/search/live?q=${encodeURIComponent(fetchQ)}`);
+      const j = (await r.json()) as Partial<LiveSearchPayload>;
+      if (Array.isArray(j?.videos) && j.videos.length) {
+        HOME_LIVE_VIDEOS_CACHE.set(topic.query, j.videos);
+        if (grid.isConnected && activeTopic.query === topic.query) renderGrid();
+      }
+    } catch {
+      // keep deterministic cards visible
+    }
+  };
+
+  HOME_FEED_TOPICS.forEach((topic) => {
+    const b = mk('button', 'ddg-mini-tab' + (topic.id === activeTopic.id ? ' active' : ''), topic.label) as HTMLButtonElement;
+    b.type = 'button';
+    b.onclick = () => {
+      activeTopic = topic;
+      Object.entries(catBtns).forEach(([id, btn]) => btn.classList.toggle('active', id === topic.id));
+      renderGrid();
+      void hydrateTopic(topic);
+    };
+    catBtns[topic.id] = b;
+    catRow.appendChild(b);
+  });
+
+  vidSec.append(catRow, grid);
+  wrap.appendChild(vidSec);
+
+  renderGrid();
+  void hydrateTopic(activeTopic);
+  return wrap;
 }
 
 export function ddgRenderHome(vp: HTMLElement): void {
   vp.innerHTML = '';
   const home = mk('div', 'ddg-home');
   const hero = mk('div', 'ddg-hero');
-  hero.appendChild(mk('div', 'ddg-logo', '🦆 DuckDuckGo AI'));
+  hero.appendChild(mk('div', 'ddg-logo', '🦆 DuckDuckGo Web & AI'));
   const toggle = mk('div', 'ddg-mode-toggle');
-  const mSearch = mk('button', 'ddg-mode-btn' + (ddgState.homeMode === 'search' ? ' active' : ''), 'Search');
-  const mAI = mk('button', 'ddg-mode-btn' + (ddgState.homeMode === 'ai' ? ' active' : ''), 'AI Assist');
+  const mSearch = mk('button', 'ddg-mode-btn' + (ddgState.homeMode === 'search' ? ' active' : ''), 'Search Web');
+  const mUltra = mk('button', 'ddg-mode-btn ultra' + (ddgState.homeMode === 'ultra' ? ' active' : ''), '2.4 Ultra');
+  const mAI = mk('button', 'ddg-mode-btn' + (ddgState.homeMode === 'ai' ? ' active' : ''), 'AI Chat');
   mSearch.onclick = () => {
     ddgState.homeMode = 'search';
+    ddgRenderHome(vp);
+  };
+  mUltra.onclick = () => {
+    ddgState.homeMode = 'ultra';
     ddgRenderHome(vp);
   };
   mAI.onclick = () => {
     ddgState.homeMode = 'ai';
     ddgRenderHome(vp);
   };
-  toggle.append(mSearch, mAI);
+  toggle.append(mSearch, mUltra, mAI);
   hero.appendChild(toggle);
   home.appendChild(hero);
 
@@ -438,50 +1153,109 @@ export function ddgRenderHome(vp: HTMLElement): void {
   const inp = mk('input');
   inp.id = 'ddg-home-in';
   inp.placeholder =
-    ddgState.homeMode === 'ai'
-      ? isCodingModelSelected()
+    ddgState.homeMode === 'ultra'
+      ? 'Search 60 major databases, papers, code, archives, news & live web…'
+      : ddgState.homeMode === 'ai'
+      ? isUltraModelSelected()
+        ? 'Ask 2.4 Ultra to sweep 60 databases & write a cited report…'
+        : isEngineXModelSelected()
+        ? "Describe a massive 3D game, open world, faction AI & storyline for DDG Engine X…"
+        : isGamingModelSelected()
+        ? "Ask Gaming AI about any video game ever released, bosses, lore, builds & full wikis…"
+        : isCodingModelSelected()
         ? "Ask DDG Code 27 to write, debug, or build apps (e.g. 'HTML snake game')…"
+        : isImageModelSelected()
+        ? "Describe an image or GIF for DDG Image 27 (e.g. 'Cyberpunk Tokyo street in neon rain')…"
+        : isVideoModelSelected()
+        ? "Describe a 5s–5m video for DDG Video 27 (e.g. '30s cyberpunk rain city short film')…"
+        : isAudioModelSelected()
+        ? "Describe 5s–2h audio for DDG Audio 27 (e.g. '1h warm rain & ambient piano')…"
         : 'Ask anything (remembered until tab is closed)…'
-      : 'Search privately or type !w, !gh, !ai, !edu…';
+      : 'Search 1.24M+ links, 10B+ YouTube videos (40% of YouTube), 5B Shorts, 128K+ images…';
   inp.onkeydown = (e) => {
     if (e.key === 'Enter') ddgHomeGo();
   };
-  const goBtn = mk('button', 'btn btn-ddg', ddgState.homeMode === 'ai' ? 'Ask' : 'Search');
+  const goBtn = mk(
+    'button',
+    'btn btn-ddg',
+    ddgState.homeMode === 'ultra' ? 'Ultra Search' : ddgState.homeMode === 'ai' ? 'Ask' : 'Search'
+  );
   goBtn.style.borderRadius = '99px';
   goBtn.onclick = ddgHomeGo;
   sBox.append(inp, goBtn);
   home.appendChild(sBox);
 
-  const lvlBar = createInlineLevelBar({ compact: true, focusInput: inp, labelText: 'Check level:' });
-  lvlBar.style.justifyContent = 'center';
-  home.appendChild(lvlBar);
+  if (ddgState.homeMode === 'ultra') {
+    const dBar = mountUltraDepthBar({ initial: getSavedUltraDepth() });
+    dBar.style.justifyContent = 'center';
+    home.appendChild(dBar);
+    const chipRow = mk('div', 'ultra-home-chips');
+    const hist = getUltraHistory();
+    const seeds = [...hist.slice(0, 3), ...ULTRA_STARTER_PROMPTS.filter((p) => !hist.includes(p))].slice(0, 5);
+    seeds.forEach((p) => {
+      const b = mk('button', 'ddg-fu-chip ultra', p) as HTMLButtonElement;
+      b.type = 'button';
+      b.onclick = () => ddgNav(`ddg://search?cat=ultra&q=${encodeURIComponent(p)}&depth=${encodeURIComponent(getSavedUltraDepth())}`);
+      chipRow.appendChild(b);
+    });
+    home.appendChild(chipRow);
+  } else {
+    const lvlBar = createInlineLevelBar({ compact: true, focusInput: inp, labelText: 'Check level:' });
+    lvlBar.style.justifyContent = 'center';
+    home.appendChild(lvlBar);
+  }
 
   const modelBar = mk('div', 'ddg-level-bar');
   modelBar.style.justifyContent = 'center';
   const mLbl = mk('span', '', 'Model:');
   mLbl.style.opacity = '0.72';
-  const coderToggle = mk(
+  const curModelEntry = getModelEntry(settings.aiModel);
+  const homeModelBtn = mk(
     'button',
-    'ddg-level-btn' + (isCodingModelSelected() ? ' astro-btn active' : ''),
-    isCodingModelSelected() ? '🧑‍💻 DDG Code 27 (Active)' : '🧑‍💻 Switch to DDG Code 27 (Coding)'
+    'ddg-chat-model-sel' +
+      (isUltraModelSelected()
+        ? ' ultra'
+        : isGifUltraModelSelected()
+        ? ' gifultra'
+        : isEngineXModelSelected()
+        ? ' enginex'
+        : isGamingModelSelected()
+        ? ' gaming'
+        : isCodingModelSelected()
+        ? ' coder'
+        : isImageModelSelected()
+        ? ' imager'
+        : isVideoModelSelected()
+        ? ' video'
+        : isAudioModelSelected()
+        ? ' audio'
+        : ''),
+    `${curModelEntry.icon} ${curModelEntry.label} ▾`
   );
-  coderToggle.type = 'button';
-  coderToggle.onclick = () => {
-    settings.aiModel = isCodingModelSelected() ? 'gemini-3.5-flash-lite' : CODING_MODEL_ID;
-    osHooks.applySettings?.();
-    ddgRenderHome(vp);
-    toast('AI Model', ddgModelLabel(), isCodingModelSelected() ? '🧑‍💻' : '✨');
+  homeModelBtn.id = 'ddg-home-model-btn';
+  homeModelBtn.type = 'button';
+  homeModelBtn.title = 'Choose AI model (Chat, Coding, Gaming, Images, Video, or Audio Models)';
+  homeModelBtn.onclick = () => {
+    openModelPickerPopover(homeModelBtn, (modelId) => {
+      settings.aiModel = modelId;
+      osHooks.applySettings?.();
+      syncAllInlineLevelBars();
+      ddgRenderHome(vp);
+      const nextEntry = getModelEntry(modelId);
+      toast('AI Model', nextEntry.label, nextEntry.icon);
+    });
   };
-  modelBar.append(mLbl, coderToggle);
+  modelBar.append(mLbl, homeModelBtn);
   home.appendChild(modelBar);
 
   const grid = mk('div', 'ddg-shortcuts');
   [
+    ['▶️', '5B Shorts', 'ddg://shorts'],
+    ['🎬', '10B Videos', 'ddg://search?cat=videos&q=all+topics'],
     ['✨', 'AI Chat', 'ddg://ai'],
+    ['🎮', 'Gaming AI', 'ddg://ai?tab=gaming'],
     ['🎓', 'EDU Studio', 'ddg://edu'],
-    ['📚', 'AI Catalog', 'ddg://catalog'],
     ['⛅', 'Weather', 'ddg://weather'],
-    ['🕹️', 'Breakout', 'ddg://breakout'],
     ['⚙️', 'Settings', 'ddg://settings'],
   ].forEach(([ic, lbl, url]) => {
     const c = mk('div', 'ddg-sc');
@@ -492,8 +1266,17 @@ export function ddgRenderHome(vp: HTMLElement): void {
   home.appendChild(grid);
 
   const pBar = mk('div', 'ddg-privacy-bar');
-  pBar.innerHTML = `<div>🛡️ <b>Privacy Grade A</b> — ${ddgState.trackersBlocked} trackers blocked</div><div style="opacity:0.8;">Bangs: <b>!w</b> Wiki • <b>!gh</b> GitHub • <b>!hn</b> News • <b>!map</b> Maps • <b>!ai</b> Chat • <b>!edu</b> Essays • <b>!catalog</b></div>`;
+  pBar.innerHTML = `<div>🛡️ <b>1.24M+ Web Links · 10B+ YouTube Videos · 5B YT Shorts · 128K+ Images</b> — ${ddgState.trackersBlocked} trackers blocked</div><div style="opacity:0.8;">Bangs: <b>!yt</b> Videos • <b>!shorts</b> 5B Shorts • <b>!img</b> Images • <b>!news</b> News • <b>!shop</b> Shop • <b>!books</b> Science • <b>!ai</b> Chat</div>`;
   home.appendChild(pBar);
+
+  home.appendChild(
+    buildMediaDiscoverySections({
+      onOpenShorts: (pos, youtubeId) =>
+        ddgNav(`ddg://shorts?pos=${pos}${youtubeId ? `&yt=${encodeURIComponent(youtubeId)}` : ''}`),
+      onOpenAllVideos: (topicQ) => ddgNav(`ddg://search?cat=videos&q=${encodeURIComponent(topicQ)}`),
+    })
+  );
+
   vp.appendChild(home);
   setTimeout(() => {
     if (!isTouchActive()) inp.focus();
@@ -503,29 +1286,498 @@ export function ddgRenderHome(vp: HTMLElement): void {
 export function ddgHomeGo(): void {
   const v = ((document.getElementById('ddg-home-in') as HTMLInputElement | null)?.value || '').trim();
   if (!v) return;
-  ddgNav(ddgState.homeMode === 'ai' ? 'ddg://ai?q=' + encodeURIComponent(v) : v);
+  if (ddgState.homeMode === 'ultra' || (ddgState.homeMode === 'ai' && settings.aiDepth === 'ultra')) {
+    ddgNav(`ddg://search?cat=ultra&q=${encodeURIComponent(v)}&depth=${encodeURIComponent(getSavedUltraDepth())}`);
+  } else if (ddgState.homeMode === 'ai' && isGamingModelSelected()) {
+    ddgNav('ddg://ai?tab=gaming&q=' + encodeURIComponent(v));
+  } else {
+    ddgNav(ddgState.homeMode === 'ai' ? 'ddg://ai?q=' + encodeURIComponent(v) : v);
+  }
 }
 
-async function ddgRenderSearch(vp: HTMLElement, q: string, cat = 'all'): Promise<void> {
+function parseDurationSeconds(dur: string): number {
+  const m = dur.match(/(\d+):(\d+)/);
+  if (!m) return 240;
+  return Math.max(15, parseInt(m[1], 10) * 60 + parseInt(m[2], 10));
+}
+
+function fmtSecClock(s: number): string {
+  const tot = Math.max(0, Math.floor(s));
+  const m = Math.floor(tot / 60);
+  const rem = tot % 60;
+  return `${m}:${String(rem).padStart(2, '0')}`;
+}
+
+function ddgOpenVideoPlayer(item: {
+  title: string;
+  url: string;
+  channel: string;
+  duration: string;
+  viewsLabel: string;
+  qualityLabel?: string;
+  youtubeId?: string;
+  archiveId?: string;
+  searchQuery?: string;
+}): void {
+  const overlay = mk('div', 'ddg-vid-modal');
+  const box = mk('div', 'ddg-vid-box');
+  const hdr = mk('div', 'ddg-vid-hdr');
+  hdr.append(mk('div', 'ddg-vid-title', item.title));
+
+  const ytId = item.youtubeId || extractYouTubeId(item.url);
+  const archId = item.archiveId || extractArchiveId(item.url);
+  let playerMode: 'stream' | 'canvas' | 'embed' = 'stream';
+
+  const hdrActs = mk('div');
+  hdrActs.style.cssText = 'display:flex;align-items:center;gap:6px;flex-shrink:0;';
+  const modeToggleBtn = mk('button', 'btn', '🎬 Visual Player');
+  modeToggleBtn.type = 'button';
+  modeToggleBtn.style.cssText = 'padding:4px 10px;font-size:11.5px;';
+
+  const ytEmbedBtn = mk('button', 'btn', '▶ YT Frame');
+  ytEmbedBtn.type = 'button';
+  ytEmbedBtn.style.cssText = 'padding:4px 9px;font-size:11px;';
+  if (!ytId) ytEmbedBtn.style.display = 'none';
+
+  const closeBtn = mk('button', 'btn', '✕ Close');
+  closeBtn.style.cssText = 'padding:4px 10px;font-size:11.5px;';
+  hdrActs.append(modeToggleBtn, ytEmbedBtn, closeBtn);
+  hdr.appendChild(hdrActs);
+
+  const stage = mk('div', 'ddg-vid-stage');
+  const cv = document.createElement('canvas');
+  cv.width = 640;
+  cv.height = 360;
+  cv.className = 'ddg-vid-canvas';
+
+  const totalSec = parseDurationSeconds(item.duration);
+  let playing = true;
+  let playbackSec = 0;
+  let lastTs = performance.now();
+  let liked = false;
+  let subbed = false;
+
+  const controls = mk('div', 'ddg-vid-controls');
+  const playBtn = mk('button', 'btn btn-accent', '⏸ Pause');
+  playBtn.type = 'button';
+  playBtn.style.cssText = 'padding:4px 10px;font-size:11.5px;min-width:78px;';
+
+  const scrub = document.createElement('input');
+  scrub.type = 'range';
+  scrub.min = '0';
+  scrub.max = String(totalSec);
+  scrub.value = '0';
+  scrub.className = 'ddg-vid-scrub';
+
+  const timeEl = mk('span', 'ddg-vid-time', `0:00 / ${fmtSecClock(totalSec)}`);
+  const chimeBtn = mk('button', 'btn', '🔊 Chime');
+  chimeBtn.type = 'button';
+  chimeBtn.style.cssText = 'padding:4px 9px;font-size:11px;';
+  chimeBtn.onclick = () => playArcadeTone(523, 0.14, 'triangle');
+
+  playBtn.onclick = () => {
+    playing = !playing;
+    playBtn.textContent = playing ? '⏸ Pause' : '▶ Play';
+  };
+  scrub.oninput = () => {
+    playbackSec = Number(scrub.value) || 0;
+    timeEl.textContent = `${fmtSecClock(playbackSec)} / ${fmtSecClock(totalSec)}`;
+  };
+  controls.append(playBtn, scrub, timeEl, chimeBtn);
+
+  let raf = 0;
+  const startCanvasLoop = () => {
+    cancelAnimationFrame(raf);
+    lastTs = performance.now();
+    const drawFrame = (now: number) => {
+      if (!overlay.isConnected || playerMode !== 'canvas') return;
+      const dt = Math.min(0.1, (now - lastTs) / 1000);
+      lastTs = now;
+      if (playing) {
+        playbackSec = (playbackSec + dt) % totalSec;
+        scrub.value = String(Math.floor(playbackSec));
+        timeEl.textContent = `${fmtSecClock(playbackSec)} / ${fmtSecClock(totalSec)}`;
+      }
+      const t = playbackSec;
+      const ctx = cv.getContext('2d');
+      if (ctx) {
+        const g = ctx.createLinearGradient(0, 0, cv.width, cv.height);
+        g.addColorStop(0, '#090d16');
+        g.addColorStop(0.55, '#131c31');
+        g.addColorStop(1, '#04070d');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, cv.width, cv.height);
+
+        for (let i = 0; i < 22; i++) {
+          const x = ((i * 67 + t * (45 + i * 2.5)) % (cv.width + 60)) - 30;
+          const y = cv.height * 0.45 + Math.sin(t * 2.1 + i * 0.65) * 92;
+          ctx.fillStyle = i % 2 === 0 ? 'rgba(56,189,248,0.36)' : 'rgba(239,68,68,0.34)';
+          ctx.beginPath();
+          ctx.arc(x, y, 7 + (i % 5) * 3.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.strokeStyle = 'rgba(248,250,252,0.22)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let px = 0; px <= cv.width; px += 12) {
+          const py = cv.height * 0.5 + Math.sin(px * 0.02 + t * 4) * 28 * Math.cos(t * 0.9);
+          if (px === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = '800 20px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(item.title.slice(0, 48), cv.width / 2, cv.height * 0.46);
+        ctx.fillStyle = '#cbd5e1';
+        ctx.font = '600 13.5px system-ui, sans-serif';
+        ctx.fillText(`${item.channel} · ${item.viewsLabel} · ${item.qualityLabel || 'HD'}`, cv.width / 2, cv.height * 0.57);
+      }
+      raf = requestAnimationFrame(drawFrame);
+    };
+    raf = requestAnimationFrame(drawFrame);
+  };
+
+  const renderStage = async () => {
+    stage.innerHTML = '';
+    if (playerMode === 'canvas') {
+      modeToggleBtn.textContent = '📺 Real Video';
+      controls.style.display = 'flex';
+      stage.appendChild(cv);
+      startCanvasLoop();
+      return;
+    }
+
+    cancelAnimationFrame(raf);
+    controls.style.display = 'none';
+    modeToggleBtn.textContent = '🎬 Visual Player';
+
+    if (playerMode === 'embed' && ytId) {
+      const ifr = document.createElement('iframe');
+      ifr.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(ytId)}?autoplay=1&rel=0&modestbranding=1`;
+      ifr.className = 'ddg-real-iframe';
+      ifr.allowFullscreen = true;
+      ifr.setAttribute('allow', 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share');
+      ifr.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+      stage.appendChild(ifr);
+      return;
+    }
+
+    stage.innerHTML = '<div class="ddg-tab-vid-loading">Loading MP4 video stream…</div>';
+    try {
+      const qsParts: string[] = [];
+      if (archId) qsParts.push(`archiveId=${encodeURIComponent(archId)}`);
+      if (ytId) qsParts.push(`youtubeId=${encodeURIComponent(ytId)}`);
+      qsParts.push(`q=${encodeURIComponent(item.searchQuery || item.title)}`);
+      const r = await fetch(`/api/video/resolve?${qsParts.join('&')}`);
+      const data = (await r.json()) as { streamUrl?: string; mp4Url?: string; thumbnailUrl?: string };
+      if (!stage.isConnected || playerMode !== 'stream') return;
+      const primarySrc = data.streamUrl || data.mp4Url || '';
+      if (primarySrc) {
+        stage.innerHTML = '';
+        const vid = document.createElement('video');
+        vid.preload = 'auto';
+        if (data.thumbnailUrl || ytId) {
+          vid.poster = data.thumbnailUrl || `/api/video/thumb?youtubeId=${encodeURIComponent(ytId)}`;
+        }
+        vid.src = primarySrc;
+        vid.controls = true;
+        vid.autoplay = true;
+        vid.playsInline = true;
+        vid.className = 'ddg-real-video';
+        let triedAlt = false;
+        const stallTimer = window.setTimeout(() => {
+          if (stage.isConnected && playerMode === 'stream' && vid.readyState < 2) {
+            playerMode = 'canvas';
+            void renderStage();
+          }
+        }, 7000);
+        vid.onloadeddata = () => window.clearTimeout(stallTimer);
+        vid.oncanplay = () => window.clearTimeout(stallTimer);
+        vid.onerror = () => {
+          window.clearTimeout(stallTimer);
+          if (!triedAlt && data.mp4Url && vid.src !== data.mp4Url) {
+            triedAlt = true;
+            vid.src = data.mp4Url;
+            return;
+          }
+          if (!stage.isConnected) return;
+          playerMode = 'canvas';
+          void renderStage();
+        };
+        stage.appendChild(vid);
+        return;
+      }
+    } catch {
+      // fallback cleanly to built-in visual player
+    }
+    if (!stage.isConnected || playerMode !== 'stream') return;
+    playerMode = 'canvas';
+    void renderStage();
+  };
+
+  modeToggleBtn.onclick = () => {
+    playerMode = playerMode === 'canvas' ? 'stream' : 'canvas';
+    void renderStage();
+  };
+
+  ytEmbedBtn.onclick = () => {
+    if (!ytId) return;
+    playerMode = playerMode === 'embed' ? 'stream' : 'embed';
+    ytEmbedBtn.textContent = playerMode === 'embed' ? '📺 MP4 Stream' : '▶ YT Frame';
+    void renderStage();
+  };
+
+  const infoStrip = mk('div', 'ddg-vid-meta-strip');
+  infoStrip.textContent = `${item.channel} · ${item.viewsLabel} · ${item.duration}`;
+
+  const foot = mk('div', 'ddg-vid-foot');
+  const likeBtn = mk('button', 'btn', '👍 Like');
+  likeBtn.onclick = () => {
+    liked = !liked;
+    likeBtn.textContent = liked ? '👍 Liked' : '👍 Like';
+  };
+  const subBtn = mk('button', 'btn', 'Subscribe');
+  subBtn.onclick = () => {
+    subbed = !subbed;
+    subBtn.textContent = subbed ? '✓ Subscribed' : 'Subscribe';
+  };
+  const visitBtn = mk('button', 'btn btn-accent', '🌐 Open in Browser Tab');
+  visitBtn.onclick = () => {
+    cancelAnimationFrame(raf);
+    overlay.remove();
+    ddgNav(item.url);
+  };
+  const shortsBtn = mk('button', 'btn btn-ddg', '▶ Scroll 5,000,000,000 Shorts');
+  shortsBtn.onclick = () => {
+    cancelAnimationFrame(raf);
+    overlay.remove();
+    ddgNav('ddg://shorts');
+  };
+  foot.append(likeBtn, subBtn, visitBtn, shortsBtn);
+
+  box.append(hdr, stage, infoStrip, controls, foot);
+  overlay.appendChild(box);
+  closeBtn.onclick = () => {
+    cancelAnimationFrame(raf);
+    overlay.remove();
+  };
+  overlay.onclick = (e) => {
+    if (e.target === overlay) {
+      cancelAnimationFrame(raf);
+      overlay.remove();
+    }
+  };
+  document.body.appendChild(overlay);
+  void renderStage();
+}
+
+function buildPaginationBar(
+  currentPage: number,
+  totalPages: number,
+  onGoPage: (nextPage: number) => void,
+  options?: { onSurpriseVideo?: () => void }
+): HTMLElement {
+  const bar = mk('div', 'ddg-page-bar');
+  const prevBtn = mk('button', 'btn', '← Prev');
+  prevBtn.type = 'button';
+  prevBtn.disabled = currentPage <= 1;
+  prevBtn.onclick = () => onGoPage(currentPage - 1);
+
+  const nums = mk('div', 'ddg-page-nums');
+  const candidates = new Set<number>([1, Math.max(1, currentPage - 1), currentPage, Math.min(totalPages, currentPage + 1), Math.min(totalPages, currentPage + 2)]);
+  Array.from(candidates)
+    .sort((a, b) => a - b)
+    .forEach((p) => {
+      const b = mk('button', 'ddg-page-btn' + (p === currentPage ? ' active' : ''), p.toLocaleString());
+      b.type = 'button';
+      b.onclick = () => onGoPage(p);
+      nums.appendChild(b);
+    });
+
+  const info = mk('span', 'ddg-page-info', `of ${totalPages.toLocaleString()}`);
+  const nextBtn = mk('button', 'btn btn-accent', 'Next 20 →');
+  nextBtn.type = 'button';
+  nextBtn.disabled = currentPage >= totalPages;
+  nextBtn.onclick = () => onGoPage(currentPage + 1);
+
+  const jumpForm = mk('form', 'ddg-page-jump') as HTMLFormElement;
+  const jumpInp = mk('input', 'ddg-page-jump-in') as HTMLInputElement;
+  jumpInp.type = 'text';
+  jumpInp.inputMode = 'numeric';
+  jumpInp.placeholder = 'Go to page…';
+  jumpInp.setAttribute('aria-label', 'Go to page number');
+  const jumpGo = mk('button', 'btn ddg-page-jump-btn', 'Go') as HTMLButtonElement;
+  jumpGo.type = 'submit';
+  jumpForm.append(jumpInp, jumpGo);
+  jumpForm.onsubmit = (e) => {
+    e.preventDefault();
+    const cleaned = jumpInp.value.replace(/[^0-9]/g, '');
+    const parsed = parseInt(cleaned, 10);
+    if (!Number.isFinite(parsed) || parsed < 1) return;
+    const clamped = Math.max(1, Math.min(totalPages, parsed));
+    jumpInp.value = '';
+    onGoPage(clamped);
+  };
+
+  const randPageBtn = mk('button', 'btn ddg-page-rand-btn', 'Random Page') as HTMLButtonElement;
+  randPageBtn.type = 'button';
+  randPageBtn.title = `Jump to a random page (1 – ${totalPages.toLocaleString()})`;
+  randPageBtn.onclick = () => {
+    const rp = Math.floor(Math.random() * totalPages) + 1;
+    onGoPage(rp);
+  };
+
+  bar.append(prevBtn, nums, info, nextBtn, jumpForm, randPageBtn);
+
+  if (options?.onSurpriseVideo) {
+    const surpBtn = mk('button', 'btn btn-ddg ddg-page-rand-btn', '🎲 Surprise Video') as HTMLButtonElement;
+    surpBtn.type = 'button';
+    surpBtn.onclick = options.onSurpriseVideo;
+    bar.appendChild(surpBtn);
+  }
+  return bar;
+}
+
+function ddgRenderUltraSearch(vp: HTMLElement, q: string, depth: UltraDepthId): void {
+  activeDdgUltraStream?.abort();
+  activeDdgUltraStream = null;
+  setSavedUltraDepth(depth);
+  vp.innerHTML = '';
+
+  const wrap = mk('div', 'ddg-sr-wrap ultra-page-wrap');
+  const cats: Array<[string, string]> = [
+    ['all', 'All'],
+    ['ultra', '2.4 Ultra'],
+    ['images', 'Images'],
+    ['news', 'News'],
+    ['videos', 'Videos'],
+    ['shopping', 'Shopping'],
+    ['books', 'Books & Science'],
+    ['forums', 'Forums & Podcasts'],
+    ['maps', 'Maps'],
+    ['code', 'Code'],
+    ['ai', 'AI Chat'],
+  ];
+  const catRow = mk('div', 'ddg-cats');
+  cats.forEach(([k, l]) => {
+    const b = mk('button', 'ddg-cat' + (k === 'ultra' ? ' active ultra' : ''), l);
+    b.onclick = () => {
+      if (k === 'ultra') ddgNav(`ddg://search?cat=ultra&q=${encodeURIComponent(q)}&depth=${encodeURIComponent(depth)}`);
+      else ddgNav(`ddg://search?q=${encodeURIComponent(q)}&cat=${k}`);
+    };
+    catRow.appendChild(b);
+  });
+
+  const bar = mk('div', 'ultra-page-toolbar');
+  const inp = mk('input', 'ultra-page-input') as HTMLInputElement;
+  inp.value = q;
+  inp.placeholder = 'Search 60 major databases, papers, code, archives, news & live web…';
+  const submit = () => {
+    const nextQ = inp.value.trim();
+    if (!nextQ) return;
+    ddgNav(`ddg://search?cat=ultra&q=${encodeURIComponent(nextQ)}&depth=${encodeURIComponent(getSavedUltraDepth())}`);
+  };
+  inp.onkeydown = (e) => {
+    if (e.key === 'Enter') submit();
+  };
+  const goBtn = mk('button', 'btn btn-ddg', 'Ultra Search') as HTMLButtonElement;
+  goBtn.type = 'button';
+  goBtn.onclick = submit;
+  const depthBar = mountUltraDepthBar({
+    initial: depth,
+    compact: true,
+    onChange: (nextD) => {
+      if (q.trim()) {
+        ddgNav(`ddg://search?cat=ultra&q=${encodeURIComponent(q)}&depth=${encodeURIComponent(nextD)}`);
+      }
+    },
+  });
+  bar.append(inp, goBtn, depthBar);
+
+  wrap.append(catRow, bar);
+
+  if (!q.trim()) {
+    const emptyWrap = mk('div', 'ultra-page-empty');
+    emptyWrap.appendChild(mk('h2', '', 'Model 2.4 Ultra'));
+    emptyWrap.appendChild(
+      mk(
+        'p',
+        '',
+        'Search 60 major public websites, encyclopedias, scientific journals, code & AI registries, books, government filings, forums, and media archives at once — synthesized into a single cited report.'
+      )
+    );
+    const chipRow = mk('div', 'ultra-home-chips');
+    ULTRA_STARTER_PROMPTS.forEach((p) => {
+      const b = mk('button', 'ddg-fu-chip ultra', p) as HTMLButtonElement;
+      b.type = 'button';
+      b.onclick = () => ddgNav(`ddg://search?cat=ultra&q=${encodeURIComponent(p)}&depth=${encodeURIComponent(getSavedUltraDepth())}`);
+      chipRow.appendChild(b);
+    });
+    emptyWrap.appendChild(chipRow);
+    wrap.appendChild(emptyWrap);
+    vp.appendChild(wrap);
+    return;
+  }
+
+  const meta = createEmptyUltraMeta(q, depth);
+  const ctrl = renderUltraWorkspace({
+    meta,
+    inChat: false,
+    onOpenUrl: (url) => ddgNav(url),
+    onRerunDepth: (nextD) =>
+      ddgNav(`ddg://search?cat=ultra&q=${encodeURIComponent(q)}&depth=${encodeURIComponent(nextD)}`),
+  });
+  wrap.appendChild(ctrl.root);
+  vp.appendChild(wrap);
+
+  const handle = runUltraSearchStream({
+    query: q,
+    depth,
+    meta,
+    onUpdate: (phase) => {
+      if (!ctrl.root.isConnected) return;
+      ctrl.update(phase);
+      if (phase === 'done' || phase === 'error') ddgProg(100);
+    },
+  });
+  ctrl.setHandle(handle);
+  activeDdgUltraStream = handle;
+  ddgProg(30);
+}
+
+async function ddgRenderSearch(vp: HTMLElement, q: string, cat = 'all', page = 1, filter = 'all'): Promise<void> {
+  const t0 = performance.now();
   ddgProg(35);
   const t = ddgActive();
   const cleanQ = normalizeQuestionTypos(q);
   const searchTopic = extractWebTopic(cleanQ) || cleanQ;
   const cats: Array<[string, string]> = [
     ['all', 'All'],
-    ['ai', 'AI Assist'],
+    ['ultra', '2.4 Ultra'],
     ['images', 'Images'],
     ['news', 'News'],
     ['videos', 'Videos'],
+    ['shopping', 'Shopping'],
+    ['books', 'Books & Science'],
+    ['forums', 'Forums & Podcasts'],
     ['maps', 'Maps'],
     ['code', 'Code'],
+    ['ai', 'AI Chat'],
   ];
+
   vp.innerHTML = '';
   const wrap = mk('div', 'ddg-sr-wrap');
   const catRow = mk('div', 'ddg-cats');
   cats.forEach(([k, l]) => {
-    const b = mk('button', 'ddg-cat' + (cat === k ? ' active' : ''), l);
-    b.onclick = () => ddgNav('ddg://search?q=' + encodeURIComponent(q) + '&cat=' + k);
+    const b = mk('button', 'ddg-cat' + (cat === k ? ' active' : '') + (k === 'ultra' ? ' ultra' : ''), l);
+    b.onclick = () =>
+      ddgNav(
+        k === 'ultra'
+          ? `ddg://search?cat=ultra&q=${encodeURIComponent(q)}&depth=${encodeURIComponent(getSavedUltraDepth())}`
+          : 'ddg://search?q=' + encodeURIComponent(q) + '&cat=' + k
+      );
     catRow.appendChild(b);
   });
   const body = mk('div');
@@ -533,65 +1785,293 @@ async function ddgRenderSearch(vp: HTMLElement, q: string, cat = 'all'): Promise
   body.innerHTML = `<div class="skel" style="height:26px;width:55%;"></div><div class="skel"></div><div class="skel" style="width:82%;"></div>`;
   wrap.append(catRow, body);
   vp.appendChild(wrap);
+
   if (cat === 'ai') {
     ddgRenderAIChat(vp, q);
     ddgProg(100);
     return;
   }
 
-  const [wikiR, imgR, hnR, ghR] = await Promise.allSettled([
-    fetchBestWikiMatch(searchTopic, cleanQ),
-    fetch(
-      `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&prop=imageinfo&iiprop=url&iiurlwidth=400&format=json&origin=*&gsrsearch=${encodeURIComponent(searchTopic)}&gsrlimit=8`
-    ).then((r) => r.json()),
-    fetch(`https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(searchTopic)}&hitsPerPage=8`).then((r) => r.json()),
-    fetch(`https://api.github.com/search/repositories?q=${encodeURIComponent(searchTopic)}&sort=stars&per_page=8`).then((r) => r.json()),
-  ]);
+  const cacheKey = searchTopic.toLowerCase();
+  let cached = LIVE_SEARCH_CACHE.get(cacheKey);
+  if (!cached) {
+    const [liveRes, wikiRes] = await Promise.allSettled([
+      fetch(`/api/search/live?q=${encodeURIComponent(searchTopic)}`).then((r) => (r.ok ? (r.json() as Promise<LiveSearchPayload>) : null)),
+      fetchBestWikiMatch(searchTopic, cleanQ),
+    ]);
+    const liveVal: LiveSearchPayload =
+      liveRes.status === 'fulfilled' && liveRes.value
+        ? liveRes.value
+        : { instant: null, web: [], images: [], news: [], videos: [], books: [], forums: [], podcasts: [], code: [] };
+    cached = {
+      ...liveVal,
+      wiki: wikiRes.status === 'fulfilled' ? wikiRes.value : null,
+    };
+    LIVE_SEARCH_CACHE.set(cacheKey, cached);
+  }
+
   ddgProg(100);
   if (!body.isConnected) return;
   body.innerHTML = '';
 
-  const wiki = wikiR.status === 'fulfilled' ? wikiR.value : null;
-  const photos: Array<{ title: string; thumb: string; url: string }> = [];
-  if (imgR.status === 'fulfilled' && imgR.value?.query?.pages) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    Object.values(imgR.value.query.pages as Record<string, any>).forEach((p) => {
-      const ii = p.imageinfo?.[0];
-      if (ii?.thumburl && safeUrl(ii.thumburl)) {
-        photos.push({ title: String(p.title || '').replace(/^File:/, ''), thumb: ii.thumburl, url: ii.url || ii.thumburl });
-      }
-    });
-  }
-  if (!photos.length) {
-    photos.push({
-      title: searchTopic + ' Overview',
-      thumb: makeFallbackSvgData(searchTopic, '#1e293b', '#de5833'),
-      url: makeFallbackSvgData(searchTopic, '#1e293b', '#de5833'),
-    });
-    photos.push({
-      title: searchTopic + ' Guide',
-      thumb: makeFallbackSvgData(searchTopic + ' Guide', '#0f4c5c', '#38bdf8'),
-      url: makeFallbackSvgData(searchTopic + ' Guide', '#0f4c5c', '#38bdf8'),
-    });
-  }
+  const wiki = cached.wiki;
+  const elapsedSec = Math.max(0.05, (performance.now() - t0) / 1000).toFixed(2);
+  const navPage = (nextPage: number, nextFilter = filter) => {
+    ddgNav(`ddg://search?q=${encodeURIComponent(q)}&cat=${encodeURIComponent(cat)}&page=${nextPage}&filter=${encodeURIComponent(nextFilter)}`);
+  };
 
   if (cat === 'images') {
+    const fKind = (['all', 'photo', 'diagram', 'illustration'].includes(filter) ? filter : 'all') as
+      | 'all'
+      | 'photo'
+      | 'diagram'
+      | 'illustration';
+    const resPage = getImageResultsPage(searchTopic, page, cached.images, fKind);
+    const bar = mk('div', 'ddg-subbar');
+    bar.append(mk('span', 'ddg-count-meta', `About ${resPage.totalCount.toLocaleString()} images (${elapsedSec}s) · Page ${page.toLocaleString()} of ${resPage.totalPages.toLocaleString()}`));
+    const fRow = mk('div', 'ddg-subfilters');
+    (
+      [
+        ['all', 'All'],
+        ['photo', 'Photos'],
+        ['diagram', 'Diagrams'],
+        ['illustration', 'Illustrations'],
+      ] as const
+    ).forEach(([fk, fl]) => {
+      const fb = mk('button', 'ddg-mini-tab' + (fKind === fk ? ' active' : ''), fl);
+      fb.onclick = () => navPage(1, fk);
+      fRow.appendChild(fb);
+    });
+    bar.appendChild(fRow);
+    body.appendChild(bar);
+
     const grid = mk('div', 'ddg-img-grid');
-    photos.forEach((p) => {
+    resPage.items.forEach((p) => {
       const c = mk('div', 'ddg-img-card');
       const im = mk('img');
       im.src = p.thumb;
+      im.alt = p.title;
       im.loading = 'lazy';
+      im.referrerPolicy = 'no-referrer';
       im.onerror = () => {
         im.src = makeFallbackSvgData(p.title, '#1e293b', '#de5833');
       };
-      c.append(im, mk('div', '', p.title));
-      c.onclick = () => ddgLightbox(p.url, p.title);
+      const meta = mk('div', 'ddg-img-meta');
+      meta.append(mk('div', 'ddg-img-t', p.title), mk('div', 'ddg-img-sub', `${p.source} · ${p.dims}`));
+      c.append(im, meta);
+      c.onclick = () => ddgLightbox(p.url, `${p.title} (${p.source})`, p.sourceUrl);
       grid.appendChild(c);
     });
     body.appendChild(grid);
+    body.appendChild(buildPaginationBar(page, resPage.totalPages, (np) => navPage(np)));
     return;
   }
+
+  if (cat === 'news') {
+    const resPage = getNewsResultsPage(searchTopic, page, cached.news);
+    body.appendChild(mk('div', 'ddg-count-meta', `About ${resPage.totalCount.toLocaleString()} news stories (${elapsedSec}s) · Page ${page.toLocaleString()} of ${resPage.totalPages.toLocaleString()}`));
+    resPage.items.forEach((n) => {
+      const c = mk('div', 'ddg-res-card');
+      const dom = mk('div', 'ddg-res-domain');
+      dom.append(
+        mk('span', 'ddg-res-fav', n.publisher[0]?.toUpperCase() || 'N'),
+        document.createTextNode(`${n.publisher} · ${n.domain} · ${n.timeAgo}`)
+      );
+      const a = mk('a', 'ddg-res-title', n.title);
+      a.onclick = () => ddgNav(n.url);
+      c.append(dom, a, mk('div', 'ddg-snippet', `${n.snippet} · ▲ ${n.points.toLocaleString()} · ${n.comments} comments`));
+      body.appendChild(c);
+    });
+    body.appendChild(buildPaginationBar(page, resPage.totalPages, (np) => navPage(np)));
+    return;
+  }
+
+  if (cat === 'videos') {
+    const vf = (['all', 'hd', 'tutorial', 'doc', 'shorts'].includes(filter) ? filter : 'all') as VideoFilterKind;
+    const resPage = getVideoResultsPage(searchTopic, page, cached.videos, vf);
+    const bar = mk('div', 'ddg-subbar');
+    const unitLabel = vf === 'shorts' ? 'YouTube Shorts' : 'YouTube videos';
+    bar.append(mk('span', 'ddg-count-meta', `About ${resPage.totalCount.toLocaleString()} ${unitLabel} (${elapsedSec}s) · Page ${page.toLocaleString()} of ${resPage.totalPages.toLocaleString()}`));
+
+    const fRow = mk('div', 'ddg-subfilters');
+    (
+      [
+        ['all', 'All 10B Videos'],
+        ['hd', '4K / 1440p'],
+        ['tutorial', 'Tutorials'],
+        ['doc', 'Documentaries'],
+        ['shorts', 'Shorts (5B)'],
+      ] as const
+    ).forEach(([fk, fl]) => {
+      const fb = mk('button', 'ddg-mini-tab' + (vf === fk ? ' active' : ''), fl);
+      fb.onclick = () => navPage(1, fk);
+      fRow.appendChild(fb);
+    });
+    const randPageTop = mk('button', 'btn', 'Random Page');
+    randPageTop.type = 'button';
+    randPageTop.style.cssText = 'padding:4px 10px;font-size:11.5px;';
+    randPageTop.onclick = () => navPage(Math.floor(Math.random() * resPage.totalPages) + 1);
+    const surpriseTop = mk('button', 'btn btn-accent', '🎲 Surprise Video');
+    surpriseTop.type = 'button';
+    surpriseTop.style.cssText = 'padding:4px 10px;font-size:11.5px;';
+    surpriseTop.onclick = () => ddgOpenVideoPlayer(getSurpriseVideo(searchTopic));
+    const shortsBtn = mk('button', 'btn btn-ddg', '▶ Watch 5B YT Shorts');
+    shortsBtn.style.cssText = 'padding:4px 11px;font-size:11.5px;';
+    shortsBtn.onclick = () => ddgNav('ddg://shorts');
+    fRow.append(randPageTop, surpriseTop, shortsBtn);
+    bar.appendChild(fRow);
+    body.appendChild(bar);
+
+    const vGrid = mk('div', 'ddg-vid-grid');
+    resPage.items.forEach((v) => {
+      const card = mk('div', 'ddg-vid-card');
+      const thumbWrap = mk('div', 'ddg-vid-thumb');
+      const im = mk('img');
+      im.src = v.thumb;
+      im.alt = v.title;
+      im.loading = 'lazy';
+      im.referrerPolicy = 'no-referrer';
+      im.onerror = () => {
+        im.src = makeFallbackSvgData(`▶ ${v.title.slice(0, 22)}`, '#1e293b', '#ef4444');
+      };
+      thumbWrap.append(im, mk('span', 'ddg-vid-dur', v.duration));
+      const info = mk('div', 'ddg-vid-info');
+      info.append(
+        mk('div', 'ddg-vid-t', v.title),
+        mk('div', 'ddg-vid-m', `${v.channel} · ${v.viewsLabel} · ${v.qualityLabel}`),
+        mk('div', 'ddg-snippet', v.snippet)
+      );
+      card.append(thumbWrap, info);
+      card.onclick = () => {
+        if (v.kind === 'short' && typeof v.shortPos === 'number') ddgNav(`ddg://shorts?pos=${v.shortPos}`);
+        else ddgOpenVideoPlayer(v);
+      };
+      vGrid.appendChild(card);
+    });
+    body.appendChild(vGrid);
+    body.appendChild(
+      buildPaginationBar(page, resPage.totalPages, (np) => navPage(np), {
+        onSurpriseVideo: () => ddgOpenVideoPlayer(getSurpriseVideo(searchTopic)),
+      })
+    );
+    return;
+  }
+
+  if (cat === 'shopping') {
+    const pf = (['all', 'under50', '50to200', 'toprated'].includes(filter) ? filter : 'all') as
+      | 'all'
+      | 'under50'
+      | '50to200'
+      | 'toprated';
+    const resPage = getShoppingResultsPage(searchTopic, page, pf);
+    const bar = mk('div', 'ddg-subbar');
+    bar.append(mk('span', 'ddg-count-meta', `About ${resPage.totalCount.toLocaleString()} product offers · Page ${page.toLocaleString()} of ${resPage.totalPages.toLocaleString()}`));
+    const fRow = mk('div', 'ddg-subfilters');
+    (
+      [
+        ['all', 'All Prices'],
+        ['under50', 'Under $50'],
+        ['50to200', '$50–$200'],
+        ['toprated', 'Top Rated (4.6★+)'],
+      ] as const
+    ).forEach(([fk, fl]) => {
+      const fb = mk('button', 'ddg-mini-tab' + (pf === fk ? ' active' : ''), fl);
+      fb.onclick = () => navPage(1, fk);
+      fRow.appendChild(fb);
+    });
+    bar.appendChild(fRow);
+    body.appendChild(bar);
+
+    const sGrid = mk('div', 'ddg-shop-grid');
+    resPage.items.forEach((p) => {
+      const card = mk('div', 'ddg-shop-card');
+      const im = mk('img');
+      im.src = p.thumb;
+      im.alt = p.title;
+      im.loading = 'lazy';
+      im.referrerPolicy = 'no-referrer';
+      const bd = mk('div', 'ddg-shop-body');
+      bd.append(
+        mk('div', 'ddg-shop-price', p.priceLabel),
+        mk('div', 'ddg-shop-title', p.title),
+        mk('div', 'ddg-shop-meta', `★ ${p.rating} (${p.reviews.toLocaleString()}) · ${p.merchant}`),
+        mk('div', 'ddg-shop-ship', p.shipping)
+      );
+      card.append(im, bd);
+      card.onclick = () => ddgNav(p.url);
+      sGrid.appendChild(card);
+    });
+    body.appendChild(sGrid);
+    body.appendChild(buildPaginationBar(page, resPage.totalPages, (np) => navPage(np)));
+    return;
+  }
+
+  if (cat === 'books') {
+    const resPage = getBooksSciencePage(searchTopic, page, cached.books);
+    body.appendChild(mk('div', 'ddg-count-meta', `About ${resPage.totalCount.toLocaleString()} books, scholarly works & encyclopedias · Page ${page.toLocaleString()} of ${resPage.totalPages.toLocaleString()}`));
+    resPage.items.forEach((b) => {
+      const c = mk('div', 'ddg-res-card');
+      const dom = mk('div', 'ddg-res-domain');
+      dom.append(
+        mk('span', 'ddg-res-fav', b.source[0]?.toUpperCase() || 'B'),
+        document.createTextNode(`${b.source} · ${b.author} · ${b.year}${b.cites > 0 ? ` · ${b.cites.toLocaleString()} citations` : ''}`)
+      );
+      const a = mk('a', 'ddg-res-title', b.title);
+      a.onclick = () => ddgNav(b.url);
+      const acts = mk('div');
+      acts.style.cssText = 'display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;';
+      const eduB = mk('button', 'btn', '🎓 Use in EDU Studio');
+      eduB.style.cssText = 'padding:3px 9px;font-size:11px;';
+      eduB.onclick = () =>
+        eduImportWebSource({
+          topic: b.title,
+          title: b.title,
+          url: b.url,
+          snippet: b.abstract,
+          kind: b.kind === 'paper' ? 'Research' : 'Book',
+        });
+      acts.appendChild(eduB);
+      c.append(dom, a, mk('div', 'ddg-snippet', b.abstract), acts);
+      body.appendChild(c);
+    });
+    body.appendChild(buildPaginationBar(page, resPage.totalPages, (np) => navPage(np)));
+    return;
+  }
+
+  if (cat === 'forums') {
+    const resPage = getForumsPodcastsPage(searchTopic, page, cached.forums, cached.podcasts);
+    body.appendChild(mk('div', 'ddg-count-meta', `About ${resPage.totalCount.toLocaleString()} discussions, Q&A & podcasts · Page ${page.toLocaleString()} of ${resPage.totalPages.toLocaleString()}`));
+    resPage.items.forEach((f) => {
+      const c = mk('div', 'ddg-res-card');
+      const dom = mk('div', 'ddg-res-domain');
+      dom.append(
+        mk('span', 'ddg-res-fav', f.kind === 'podcast' ? '🎙' : '💬'),
+        document.createTextNode(`${f.community} · ${f.duration || `${f.score.toLocaleString()} votes · ${f.comments} replies`}`)
+      );
+      const a = mk('a', 'ddg-res-title', f.title);
+      a.onclick = () => ddgNav(f.url);
+      c.append(dom, a, mk('div', 'ddg-snippet', f.snippet));
+      if (f.kind === 'podcast') {
+        const playRow = mk('div');
+        playRow.style.cssText = 'display:flex;gap:8px;margin-top:8px;';
+        const pBtn = mk('button', 'btn btn-accent', '▶ Preview Audio Chime');
+        pBtn.style.cssText = 'padding:3px 10px;font-size:11px;';
+        pBtn.onclick = () => {
+          playArcadeTone(523, 0.14, 'triangle');
+          toast('Podcast Preview', f.title, '🎙️');
+        };
+        const openB = mk('button', 'btn', 'Open Podcast Page');
+        openB.style.cssText = 'padding:3px 10px;font-size:11px;';
+        openB.onclick = () => ddgNav(f.url);
+        playRow.append(pBtn, openB);
+        c.appendChild(playRow);
+      }
+      body.appendChild(c);
+    });
+    body.appendChild(buildPaginationBar(page, resPage.totalPages, (np) => navPage(np)));
+    return;
+  }
+
   if (cat === 'maps') {
     const mc = mk('div', 'ddg-res-card');
     mc.style.cssText = 'padding:0;overflow:hidden;height:420px;';
@@ -612,14 +2092,18 @@ async function ddgRenderSearch(vp: HTMLElement, q: string, cat = 'all'): Promise
       .catch(() => {});
     return;
   }
+
   if (cat === 'code') {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (ghR.status === 'fulfilled' ? ((ghR.value?.items as any[]) || []) : []).forEach((g) => {
+    if (!cached.code.length) {
+      body.appendChild(mk('div', 'ddg-res-card', 'No repositories matched directly on GitHub for this query.'));
+      return;
+    }
+    cached.code.forEach((g) => {
       const c = mk('div', 'ddg-res-card');
-      const a = mk('a', 'ddg-res-title', '🐙 ' + g.full_name);
-      a.onclick = () => ddgNav(g.html_url);
+      const a = mk('a', 'ddg-res-title', '🐙 ' + g.fullName);
+      a.onclick = () => ddgNav(g.url);
       c.append(
-        mk('div', 'ddg-res-domain', `★ ${(g.stargazers_count || 0).toLocaleString()} • ${g.language || 'Code'}`),
+        mk('div', 'ddg-res-domain', `★ ${(g.stars || 0).toLocaleString()} · ${g.language || 'Code'}`),
         a,
         mk('div', 'ddg-snippet', g.description || '')
       );
@@ -627,89 +2111,191 @@ async function ddgRenderSearch(vp: HTMLElement, q: string, cat = 'all'): Promise
     });
     return;
   }
-  if (cat === 'news' || cat === 'videos') {
-    (hnR.status === 'fulfilled' ? ((hnR.value?.hits as HNHit[]) || []) : []).forEach((h) => {
-      const c = mk('div', 'ddg-res-card');
-      const a = mk('a', 'ddg-res-title', (cat === 'videos' ? '▶️ ' : '') + (h.title || h.story_title || 'Story'));
-      a.onclick = () => ddgNav(h.url || `https://news.ycombinator.com/item?id=${h.objectID}`);
-      c.append(mk('div', 'ddg-res-domain', `▲ ${h.points || 0} • ${h.author || 'news'} • ${h.num_comments || 0} comments`), a);
-      body.appendChild(c);
-    });
-    return;
+
+  // ALL TAB: Like Google — AI Overview at top, then 1,240,000+ Web Links, Images/News/More strips, Knowledge Panel & Pagination
+  const webPage = getWebResultsPage(searchTopic, page, cached.web);
+  const imgPage1 = getImageResultsPage(searchTopic, 1, cached.images);
+  const newsPage1 = getNewsResultsPage(searchTopic, 1, cached.news);
+
+  const statsLine = mk(
+    'div',
+    'ddg-count-meta',
+    `About ${webPage.totalCount.toLocaleString()} results (${elapsedSec}s) · 128K+ images · 114K+ news · Page ${page.toLocaleString()} of ${webPage.totalPages.toLocaleString()}`
+  );
+  body.appendChild(statsLine);
+
+  // Google-style AI Overview right at the top on Page 1
+  if (page === 1 && t) {
+    const contextBlob = [wiki?.extract || '', cached.instant?.abstract || ''].filter(Boolean).join('\n');
+    const aiCard = ddgBuildAIAssistCard(t, q, contextBlob);
+    body.appendChild(aiCard);
   }
-
-  if (t) body.appendChild(ddgBuildAIAssistCard(t, q, wiki?.extract || ''));
-
-  const strip = mk('div', 'ddg-img-strip');
-  photos.slice(0, 6).forEach((p) => {
-    const th = mk('div', 'ddg-img-thumb');
-    const im = mk('img');
-    im.src = p.thumb;
-    im.loading = 'lazy';
-    im.onerror = () => {
-      im.src = makeFallbackSvgData(p.title, '#1e293b', '#de5833');
-    };
-    th.append(im, mk('span', '', p.title));
-    th.onclick = () => ddgLightbox(p.url, p.title);
-    strip.appendChild(th);
-  });
-  body.appendChild(strip);
 
   const two = mk('div', 'ddg-2col');
   const left = mk('div');
   const right = mk('div');
-  if (wiki?.title) {
-    const wc = mk('div', 'ddg-res-card');
+
+  const renderWebCard = (item: (typeof webPage.items)[number]) => {
+    const card = mk('div', 'ddg-res-card');
     const dom = mk('div', 'ddg-res-domain');
-    dom.append(mk('span', 'ddg-res-fav', 'W'), document.createTextNode('en.wikipedia.org › wiki'));
-    const wikiPageUrl = wiki.content_urls?.desktop?.page || 'https://en.wikipedia.org/wiki/' + encodeURIComponent(wiki.title);
-    const tt = mk('a', 'ddg-res-title', wiki.title + ' — Wikipedia');
-    tt.onclick = () => ddgOpenReader(wikiPageUrl);
-    const wActs = mk('div');
-    wActs.style.cssText = 'display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;';
-    const sendEdu = mk('button', 'btn', '🎓 Use in EDU Studio');
-    sendEdu.style.cssText = 'padding:3px 9px;font-size:11px;';
-    sendEdu.onclick = () =>
-      eduImportWebSource({
-        topic: wiki.title,
-        title: wiki.title + ' — Wikipedia',
-        url: wikiPageUrl,
-        snippet: (wiki.extract || '').slice(0, 360),
-        kind: 'Wikipedia',
-      });
-    wActs.appendChild(sendEdu);
-    wc.append(dom, tt, mk('div', 'ddg-snippet', (wiki.extract || '').slice(0, 260)), wActs);
-    left.appendChild(wc);
-  }
-  const searchKws = extractContentKeywords(searchTopic);
-  const filteredHN = filterRelevantHNHits(hnR.status === 'fulfilled' ? ((hnR.value?.hits as HNHit[]) || []) : [], searchKws);
-  filteredHN.slice(0, 4).forEach((h) => {
-    const c = mk('div', 'ddg-res-card');
-    const host = aicHostOf(h.url || '') || 'news.ycombinator.com';
-    const dom = mk('div', 'ddg-res-domain');
-    dom.append(mk('span', 'ddg-res-fav', host[0].toUpperCase()), document.createTextNode(host));
-    const a = mk('a', 'ddg-res-title', h.title || h.story_title || 'Web Result');
-    a.onclick = () => ddgNav(h.url || `https://news.ycombinator.com/item?id=${h.objectID}`);
-    c.append(dom, a, mk('div', 'ddg-snippet', `▲ ${h.points || 0} pts • ${h.num_comments || 0} comments`));
-    left.appendChild(c);
-  });
-  if (!left.children.length) {
-    left.appendChild(mk('div', 'ddg-res-card', 'No directly matching web results returned. Try refining your search.'));
+    dom.append(
+      mk('span', 'ddg-res-fav', (item.domain[0] || 'W').toUpperCase()),
+      document.createTextNode(`${item.domain} · ${item.source}`)
+    );
+    const a = mk('a', 'ddg-res-title', item.title);
+    a.onclick = () => ddgNav(item.url);
+    const acts = mk('div');
+    acts.style.cssText = 'display:flex;gap:6px;margin-top:7px;flex-wrap:wrap;';
+    const openB = mk('button', 'btn', '🌐 Open in Tab');
+    openB.style.cssText = 'padding:2px 8px;font-size:10.5px;';
+    openB.onclick = () => ddgNav(item.url);
+    const rdB = mk('button', 'btn', '📖 Reader');
+    rdB.style.cssText = 'padding:2px 8px;font-size:10.5px;';
+    rdB.onclick = () => void ddgOpenReader(item.url);
+    acts.append(openB, rdB);
+    card.append(dom, a, mk('div', 'ddg-snippet', item.snippet), acts);
+    return card;
+  };
+
+  webPage.items.slice(0, 4).forEach((it) => left.appendChild(renderWebCard(it)));
+
+  if (page === 1) {
+    const imgSecHdr = mk('div', 'ddg-inline-sec-hdr');
+    imgSecHdr.append(mk('span', '', `Images for "${searchTopic}"`));
+    const allImgB = mk('button', 'ddg-link-btn', 'See all 128,000+ images →');
+    allImgB.onclick = () => ddgNav(`ddg://search?q=${encodeURIComponent(q)}&cat=images`);
+    imgSecHdr.appendChild(allImgB);
+    left.appendChild(imgSecHdr);
+
+    const strip = mk('div', 'ddg-img-strip');
+    imgPage1.items.slice(0, 6).forEach((p) => {
+      const th = mk('div', 'ddg-img-thumb');
+      const im = mk('img');
+      im.src = p.thumb;
+      im.alt = p.title;
+      im.loading = 'lazy';
+      im.referrerPolicy = 'no-referrer';
+      im.onerror = () => {
+        im.src = makeFallbackSvgData(p.title, '#1e293b', '#de5833');
+      };
+      th.append(im, mk('span', '', p.title));
+      th.onclick = () => ddgLightbox(p.url, `${p.title} (${p.source})`, p.sourceUrl);
+      strip.appendChild(th);
+    });
+    left.appendChild(strip);
   }
 
+  webPage.items.slice(4, 9).forEach((it) => left.appendChild(renderWebCard(it)));
+
+  if (page === 1 && newsPage1.items.length) {
+    const newsHdr = mk('div', 'ddg-inline-sec-hdr');
+    newsHdr.append(mk('span', '', `Top News & Discussions`));
+    const allNewsB = mk('button', 'ddg-link-btn', 'See all 114,000+ news →');
+    allNewsB.onclick = () => ddgNav(`ddg://search?q=${encodeURIComponent(q)}&cat=news`);
+    newsHdr.appendChild(allNewsB);
+    left.appendChild(newsHdr);
+
+    const newsStrip = mk('div', 'ddg-more-grid');
+    newsPage1.items.slice(0, 3).forEach((n) => {
+      const nc = mk('div', 'ddg-more-card');
+      nc.append(
+        mk('div', 'ddg-more-kicker', `${n.publisher} · ${n.timeAgo}`),
+        mk('div', 'ddg-more-title', n.title)
+      );
+      nc.onclick = () => ddgNav(n.url);
+      newsStrip.appendChild(nc);
+    });
+    left.appendChild(newsStrip);
+  }
+
+  webPage.items.slice(9).forEach((it) => left.appendChild(renderWebCard(it)));
+
+  if (page === 1) {
+    const vidPage1 = getVideoResultsPage(searchTopic, 1, cached.videos, 'all');
+    const vidHdr = mk('div', 'ddg-inline-sec-hdr');
+    vidHdr.append(mk('span', '', `YouTube Videos for "${searchTopic}"`));
+    const vidActs = mk('div');
+    vidActs.style.cssText = 'display:flex;gap:12px;align-items:center;';
+    const allVidB = mk('button', 'ddg-link-btn', 'See all 10,000,000,000+ videos →');
+    allVidB.onclick = () => ddgNav(`ddg://search?q=${encodeURIComponent(q)}&cat=videos`);
+    const allShB = mk('button', 'ddg-link-btn', 'Watch 5,000,000,000 Shorts →');
+    allShB.onclick = () => ddgNav('ddg://shorts');
+    vidActs.append(allVidB, allShB);
+    vidHdr.appendChild(vidActs);
+    left.appendChild(vidHdr);
+
+    const vidStrip = mk('div', 'ddg-more-grid');
+    vidPage1.items.slice(0, 4).forEach((v) => {
+      const vc = mk('div', 'ddg-more-card');
+      vc.append(
+        mk('div', 'ddg-more-kicker', `${v.channel} · ${v.duration} · ${v.viewsLabel}`),
+        mk('div', 'ddg-more-title', v.title)
+      );
+      vc.onclick = () => ddgOpenVideoPlayer(v);
+      vidStrip.appendChild(vc);
+    });
+    left.appendChild(vidStrip);
+  }
+
+  // "More Things" vertical jump strip
+  const moreHdr = mk('div', 'ddg-inline-sec-hdr');
+  moreHdr.append(mk('span', '', 'Explore More Things'));
+  left.appendChild(moreHdr);
+  const moreGrid = mk('div', 'ddg-more-grid');
+  (
+    [
+      [`ddg://search?q=${encodeURIComponent(q)}&cat=videos`, '10,000,000,000+ YouTube Videos', 'All topics · 40% of YouTube indexed'],
+      ['ddg://shorts', '5,000,000,000+ YT Shorts', 'Swipe vertical 9:16 Shorts feed'],
+      [`ddg://search?q=${encodeURIComponent(q)}&cat=shopping`, '84,000+ Shopping', 'Compare prices & ratings'],
+      [`ddg://search?q=${encodeURIComponent(q)}&cat=books`, '96,000+ Books & Science', 'Research papers & archives'],
+      [`ddg://search?q=${encodeURIComponent(q)}&cat=forums`, '92,000+ Forums & Podcasts', 'Community Q&A & audio'],
+    ] as const
+  ).forEach(([targetUrl, title, sub]) => {
+    const mc = mk('div', 'ddg-more-card');
+    mc.append(mk('div', 'ddg-more-title', title), mk('div', 'ddg-more-kicker', sub));
+    mc.onclick = () => ddgNav(targetUrl);
+    moreGrid.appendChild(mc);
+  });
+  left.appendChild(moreGrid);
+
+  left.appendChild(buildPaginationBar(page, webPage.totalPages, (np) => navPage(np)));
+
+  // Right Knowledge Panel
   const kg = mk('div', 'ddg-kg');
   const kgImg = mk('img');
-  kgImg.src = (wiki?.thumbnail?.source && safeUrl(wiki.thumbnail.source)) || photos[0].thumb;
+  kgImg.src =
+    (wiki?.thumbnail?.source && safeUrl(wiki.thumbnail.source)) ||
+    (cached.instant?.image && safeUrl(cached.instant.image)) ||
+    imgPage1.items[0]?.thumb ||
+    makeFallbackSvgData(searchTopic, '#1e293b', '#0a84ff');
+  kgImg.alt = wiki?.title || searchTopic;
+  kgImg.referrerPolicy = 'no-referrer';
   kgImg.onerror = () => {
     kgImg.src = makeFallbackSvgData(wiki?.title || searchTopic, '#1e293b', '#0a84ff');
   };
   const kgB = mk('div', 'ddg-kg-body');
-  kgB.append(mk('h3', '', wiki?.title || searchTopic), mk('div', '', wiki?.description || 'Knowledge Overview'));
+  kgB.append(
+    mk('h3', '', wiki?.title || cached.instant?.heading || searchTopic),
+    mk('div', '', wiki?.description || cached.instant?.source || 'Web & Encyclopedia Overview')
+  );
+  if (wiki?.extract || cached.instant?.abstract) {
+    const ex = (wiki?.extract || cached.instant?.abstract || '').slice(0, 220);
+    const exEl = mk('div', 'ddg-snippet', ex + (ex.length >= 220 ? '…' : ''));
+    exEl.style.marginTop = '8px';
+    kgB.appendChild(exEl);
+  }
   const facts = mk('div', 'ddg-kg-facts');
-  facts.innerHTML = `<div><b>Topic:</b> ${esc(wiki?.title || searchTopic)}</div><div><b>Source:</b> Wikipedia / DDG Live</div>`;
+  facts.innerHTML = `<div><b>Web Links:</b> ${INDEX_COUNTS.web.toLocaleString()}+</div><div><b>YouTube:</b> ${INDEX_COUNTS.videos.toLocaleString()}+ Videos · ${INDEX_COUNTS.shorts.toLocaleString()} Shorts</div><div><b>Images & News:</b> ${INDEX_COUNTS.images.toLocaleString()}+ · ${INDEX_COUNTS.news.toLocaleString()}+</div>`;
   kgB.appendChild(facts);
+  if (wiki?.content_urls?.desktop?.page || cached.instant?.url) {
+    const visitKg = mk('button', 'btn btn-accent', 'Open Reference Page →');
+    visitKg.style.cssText = 'margin-top:9px;width:100%;font-size:11.5px;padding:5px 10px;';
+    visitKg.onclick = () => ddgNav(wiki?.content_urls?.desktop?.page || cached.instant?.url || '');
+    kgB.appendChild(visitKg);
+  }
   kg.append(kgImg, kgB);
   right.appendChild(kg);
+
   two.append(left, right);
   body.appendChild(two);
 }
@@ -832,21 +2418,419 @@ function ddgBuildAIAssistCard(tab: DDGTab, q: string, contextText: string): HTML
   };
 
   let activePrimaryLounge: BuildLoungeController | null = null;
+  let activePrimaryWaitPanel: ResponseWaitPanelController | null = null;
 
   card.addEventListener('ddg-code-update', (ev: Event) => {
     const detail = (ev as CustomEvent<{ prompt?: string; code?: string }>).detail;
     if (!detail?.prompt) return;
     if (!tab.aiMemory) tab.aiMemory = createEmptyConvMemory();
     if (detail.code) {
-      tab.aiMemory.lastCode = detail.code.slice(0, 24000);
+      tab.aiMemory.lastCode = detail.code.slice(0, MAX_STORED_CODE_CHARS);
       tab.aiMemory.lastCodeLang = 'html';
     }
     void sendFollowUp(detail.prompt, null, undefined, detail.code);
   });
 
-  async function executePrimary(depthKey: string, forcedTier?: CoderTierId): Promise<void> {
+  async function executePrimaryImage(sel: ImageStudioSelection): Promise<void> {
+    activePrimaryLounge?.destroy();
+    activePrimaryLounge = null;
+    const tierCfg = IMAGE_TIER_CONFIG[sel.mode];
+    const isGif = sel.outputKind === 'gif';
+    const gifCfg = GIF_TIER_CONFIG[sel.gifTier || 'fast'];
+    const gifLabelText =
+      isGif && sel.gifTier === 'big'
+        ? `${gifCfg.label} (${(sel.gifBigRes || '4k').toUpperCase()})`
+        : gifCfg.label;
+    activePrimaryLounge = createBuildLounge({
+      tierId: isGif && sel.gifTier === 'big' ? 'openworld' : isGif && sel.gifTier === 'hd' ? 'deep' : 'quick',
+      customConfig: isGif
+        ? {
+            badge: gifCfg.badge,
+            label: gifLabelText,
+            usesArcadeLounge: gifCfg.usesArcadeLounge,
+            autoOpenArcade: gifCfg.autoOpenArcade,
+            readyLabel: gifCfg.readyLabel,
+          }
+        : {
+            badge: tierCfg.badge,
+            label: tierCfg.label,
+            usesArcadeLounge: tierCfg.usesArcadeLounge,
+            autoOpenArcade: tierCfg.autoOpenArcade,
+            readyLabel: tierCfg.id === 'compare' ? '2 variations ready!' : tierCfg.id === 'ultra' ? 'Masterpiece ready!' : 'Draft ready!',
+          },
+    });
+    warnSlot.innerHTML = '';
+    statsSlot.innerHTML = '';
+    recheckSlot.innerHTML = '';
+    citeRow.innerHTML = '';
+    ansBox.innerHTML = '';
+    ansBox.appendChild(activePrimaryLounge.element);
+    statusPill.textContent = isGif ? gifCfg.badge : tierCfg.badge;
+    statusPill.classList.remove('warn');
+
+    const renderPrimaryImg = (imgRes: Awaited<ReturnType<typeof runImageStudioGeneration>>) => {
+      if (!card.isConnected) {
+        activePrimaryLounge?.destroy();
+        activePrimaryLounge = null;
+        return;
+      }
+      activePrimaryLounge?.destroy();
+      activePrimaryLounge = null;
+      statusPill.textContent = imgRes.engineLabel;
+      const modelMsg: ChatMessage = {
+        role: 'model',
+        text: `Generated ${isGif ? 'GIF ' : ''}**${imgRes.meta.width} × ${imgRes.meta.height}** (${imgRes.meta.aspectRatio})`,
+        topic: cleanTopicLabel,
+        engineLabel: imgRes.engineLabel,
+        queryForDepth: q,
+        imageTier: sel.mode,
+        images: imgRes.images,
+        imageMeta: imgRes.meta,
+        selectedImageIdx: imgRes.images.length > 1 ? 0 : undefined,
+      };
+      ansBox.innerHTML = '';
+      ansBox.appendChild(
+        renderImageResultBlock(modelMsg, {
+          onSelectCompare: (idx) => {
+            modelMsg.selectedImageIdx = idx;
+            saveDDGSession();
+            renderPrimaryImg(imgRes);
+          },
+          onRerun: () => void executePrimary(settings.aiDepth, undefined, true),
+        })
+      );
+      if (!Array.isArray(tab.aiThread)) tab.aiThread = [];
+      tab.aiThread.push({ role: 'user', text: q, topic: cleanTopicLabel }, modelMsg);
+      refreshMemPill();
+      saveDDGSession();
+      ddgRenderChrome();
+    };
+
+    try {
+      const imgRes = await runImageStudioGeneration(q, sel, {
+        onPercent: (pct, st) => activePrimaryLounge?.setProgress(pct, st),
+      });
+      if (activePrimaryLounge && activePrimaryLounge.hasUserInteracted()) {
+        statusPill.textContent = '✓ Ready (Play Game)';
+        activePrimaryLounge.markReady(() => renderPrimaryImg(imgRes));
+      } else {
+        renderPrimaryImg(imgRes);
+      }
+    } catch (e: unknown) {
+      activePrimaryLounge?.destroy();
+      activePrimaryLounge = null;
+      statusPill.textContent = 'Image Error';
+      statusPill.classList.add('warn');
+      ansBox.innerHTML = '';
+      ansBox.appendChild(renderSafeMarkdown(`Could not generate image: ${e instanceof Error ? e.message : 'Network error'}`));
+      const retry = mk('button', 'btn btn-accent', '↻ Retry Image');
+      retry.type = 'button';
+      retry.style.marginTop = '6px';
+      retry.onclick = () => void executePrimaryImage(sel);
+      ansBox.appendChild(retry);
+    }
+  }
+
+  async function executePrimaryVideo(sel: VideoStudioSelection): Promise<void> {
+    activePrimaryLounge?.destroy();
+    activePrimaryLounge = null;
+    const vidCfg = VIDEO_TIER_CONFIG[sel.videoTier];
+    const vidLabelText =
+      sel.videoTier === 'big'
+        ? `${vidCfg.label} (${(sel.videoBigRes || '4k').toUpperCase()})`
+        : vidCfg.label;
+    activePrimaryLounge = createBuildLounge({
+      tierId: sel.videoTier === 'big' ? 'openworld' : sel.videoTier === 'hd' ? 'deep' : 'quick',
+      customConfig: {
+        badge: vidCfg.badge,
+        label: vidLabelText,
+        usesArcadeLounge: vidCfg.usesArcadeLounge,
+        autoOpenArcade: vidCfg.autoOpenArcade,
+        readyLabel: vidCfg.readyLabel,
+      },
+    });
+    const researchPanel = createVideoResearchPanel({ compact: false });
+    const skipResearchCtrl = new AbortController();
+    researchPanel.setSkipHandler(() => skipResearchCtrl.abort());
+    const loungeTrack = activePrimaryLounge.element.querySelector('.lounge-track');
+    if (loungeTrack && loungeTrack.parentElement) {
+      loungeTrack.after(researchPanel.element);
+    } else {
+      activePrimaryLounge.element.appendChild(researchPanel.element);
+    }
+    warnSlot.innerHTML = '';
+    statsSlot.innerHTML = '';
+    recheckSlot.innerHTML = '';
+    citeRow.innerHTML = '';
+    ansBox.innerHTML = '';
+    ansBox.appendChild(activePrimaryLounge.element);
+    statusPill.textContent = vidCfg.badge;
+    statusPill.classList.remove('warn');
+
+    const renderPrimaryVid = (vidRes: Awaited<ReturnType<typeof runVideoStudioGeneration>>) => {
+      if (!card.isConnected) {
+        activePrimaryLounge?.destroy();
+        activePrimaryLounge = null;
+        return;
+      }
+      activePrimaryLounge?.destroy();
+      activePrimaryLounge = null;
+      statusPill.textContent = vidRes.engineLabel;
+      const modelMsg: ChatMessage = {
+        role: 'model',
+        text: `Directed video **${vidRes.meta.title}** (${vidRes.meta.resLabel}, ${vidRes.meta.durationSec}s)`,
+        topic: cleanTopicLabel,
+        engineLabel: vidRes.engineLabel,
+        queryForDepth: q,
+        videoMeta: vidRes.meta,
+      };
+      ansBox.innerHTML = '';
+      ansBox.appendChild(
+        renderVideoResultBlock(modelMsg, {
+          onRerun: () => void executePrimary(settings.aiDepth, undefined, false, undefined, true),
+          onOpenSource: (url) => ddgNav(url),
+        })
+      );
+      if (!Array.isArray(tab.aiThread)) tab.aiThread = [];
+      tab.aiThread.push({ role: 'user', text: q, topic: cleanTopicLabel }, modelMsg);
+      refreshMemPill();
+      saveDDGSession();
+      ddgRenderChrome();
+    };
+
+    try {
+      const vidRes = await runVideoStudioGeneration(q, sel, {
+        onPercent: (pct, st) => activePrimaryLounge?.setProgress(pct, st),
+        onResearchEvent: (evt) => researchPanel.update(evt),
+        onResearchComplete: (meta) => researchPanel.markDone(meta),
+        skipResearchSignal: skipResearchCtrl.signal,
+        targetResearchPages: 100,
+      });
+      if (activePrimaryLounge && activePrimaryLounge.hasUserInteracted()) {
+        statusPill.textContent = '✓ Ready (Play Game)';
+        activePrimaryLounge.markReady(() => renderPrimaryVid(vidRes));
+      } else {
+        renderPrimaryVid(vidRes);
+      }
+    } catch (e: unknown) {
+      activePrimaryLounge?.destroy();
+      activePrimaryLounge = null;
+      statusPill.textContent = 'Video Error';
+      statusPill.classList.add('warn');
+      ansBox.innerHTML = '';
+      ansBox.appendChild(renderSafeMarkdown(`Could not generate video: ${e instanceof Error ? e.message : 'Network error'}`));
+      const retry = mk('button', 'btn btn-accent', '↻ Retry Video');
+      retry.type = 'button';
+      retry.style.marginTop = '6px';
+      retry.onclick = () => void executePrimaryVideo(sel);
+      ansBox.appendChild(retry);
+    }
+  }
+
+  async function executePrimaryAudio(sel: AudioStudioSelection): Promise<void> {
+    activePrimaryLounge?.destroy();
+    activePrimaryLounge = null;
+    const audCfg = AUDIO_TIER_CONFIG[sel.audioTier];
+    warnSlot.innerHTML = '';
+    statsSlot.innerHTML = '';
+    recheckSlot.innerHTML = '';
+    citeRow.innerHTML = '';
+    ansBox.innerHTML = '';
+    const progNote = mk('div', 'ddg-progress-note', `Composing ${audCfg.label} (${audCfg.qualityLabel})…`);
+    ansBox.append(progNote, mk('div', 'skel'));
+    statusPill.textContent = audCfg.badge;
+    statusPill.classList.remove('warn');
+    try {
+      const meta = await runAudioStudioGeneration(q, sel, {
+        onProgress: (stage, pct) => {
+          progNote.textContent = `${stage} (${pct}%)`;
+        },
+      });
+      if (!card.isConnected) return;
+      statusPill.textContent = `${audCfg.label} · ${formatAudioDuration(meta.durationSec)}`;
+      const modelMsg: ChatMessage = {
+        role: 'model',
+        text: `Composed audio **${meta.title}** (${meta.qualityLabel}, ${formatAudioDuration(meta.durationSec)})`,
+        topic: cleanTopicLabel,
+        engineLabel: `DDG Audio 27 · ${audCfg.label} (${meta.qualityLabel})`,
+        queryForDepth: q,
+        audioMeta: meta,
+      };
+      ansBox.innerHTML = '';
+      ansBox.appendChild(
+        renderAudioResultBlock(modelMsg, {
+          onRerun: () => void executePrimary(settings.aiDepth, undefined, false, undefined, false, true),
+        })
+      );
+      if (!Array.isArray(tab.aiThread)) tab.aiThread = [];
+      tab.aiThread.push({ role: 'user', text: q, topic: cleanTopicLabel }, modelMsg);
+      refreshMemPill();
+      saveDDGSession();
+      ddgRenderChrome();
+    } catch (e: unknown) {
+      statusPill.textContent = 'Audio Error';
+      statusPill.classList.add('warn');
+      ansBox.innerHTML = '';
+      ansBox.appendChild(renderSafeMarkdown(`Could not generate audio: ${e instanceof Error ? e.message : 'Error'}`));
+      const retry = mk('button', 'btn btn-accent', '↻ Retry Audio');
+      retry.type = 'button';
+      retry.style.marginTop = '6px';
+      retry.onclick = () => void executePrimaryAudio(sel);
+      ansBox.appendChild(retry);
+    }
+  }
+
+  async function executePrimary(
+    depthKey: string,
+    forcedTier?: CoderTierId,
+    forceImageChooser = false,
+    forcedEngineXTier?: EngineXTierId,
+    forceVideoChooser = false,
+    forceAudioChooser = false
+  ): Promise<void> {
     const chosen = normalizeDepthKey(depthKey);
-    if (!forcedTier && shouldPromptCoderTier(q, Boolean(tab.aiMemory?.lastCode))) {
+    if (
+      !forcedTier &&
+      !forcedEngineXTier &&
+      !forceImageChooser &&
+      !forceVideoChooser &&
+      !forceAudioChooser &&
+      isUltraModelSelected()
+    ) {
+      warnSlot.innerHTML = '';
+      statsSlot.innerHTML = '';
+      recheckSlot.innerHTML = '';
+      citeRow.innerHTML = '';
+      ansBox.innerHTML = '';
+      statusPill.textContent = '2.4 Ultra Ready';
+      statusPill.classList.remove('warn');
+      const note = mk('p', '', `Run a full 60-database sweep for "${q}" with Model 2.4 Ultra.`);
+      note.style.cssText = 'margin:0 0 10px;font-size:13px;color:var(--text-secondary);';
+      const launchBtn = mk('button', 'btn btn-ddg', 'Open 2.4 Ultra Sweep') as HTMLButtonElement;
+      launchBtn.type = 'button';
+      launchBtn.onclick = () =>
+        ddgNav(`ddg://search?cat=ultra&q=${encodeURIComponent(q)}&depth=${encodeURIComponent(getSavedUltraDepth())}`);
+      ansBox.append(note, launchBtn);
+      return;
+    }
+    if (
+      forceAudioChooser ||
+      (!forcedTier &&
+        !forcedEngineXTier &&
+        !forceImageChooser &&
+        !forceVideoChooser &&
+        (isAudioModelSelected() ||
+          (!isVideoModelSelected() &&
+            !isImageModelSelected() &&
+            !isCodingModelSelected() &&
+            !isEngineXModelSelected() &&
+            shouldPromptAudioStudio(q))))
+    ) {
+      warnSlot.innerHTML = '';
+      statsSlot.innerHTML = '';
+      recheckSlot.innerHTML = '';
+      citeRow.innerHTML = '';
+      ansBox.innerHTML = '';
+      statusPill.textContent = 'Audio Options';
+      statusPill.classList.remove('warn');
+      mountAudioStudioPrompt({
+        container: ansBox,
+        query: q,
+        onChoose: (sel) => void executePrimaryAudio(sel),
+        onCancel: () => {
+          ansBox.innerHTML = '';
+          statusPill.textContent = 'Web Results';
+          ansBox.appendChild(
+            renderSafeMarkdown(
+              contextText
+                ? contextText.slice(0, 340) + (contextText.length > 340 ? '…' : '')
+                : 'Audio generation skipped — open **AI Chat** anytime to compose 5s–2h audio.'
+            )
+          );
+        },
+      });
+      return;
+    }
+
+    if (forceVideoChooser || (!forcedTier && !forcedEngineXTier && !forceImageChooser && (isVideoModelSelected() || (!isAudioModelSelected() && !isImageModelSelected() && !isCodingModelSelected() && !isEngineXModelSelected() && shouldPromptVideoStudio(q))))) {
+      warnSlot.innerHTML = '';
+      statsSlot.innerHTML = '';
+      recheckSlot.innerHTML = '';
+      citeRow.innerHTML = '';
+      ansBox.innerHTML = '';
+      statusPill.textContent = 'Video Options';
+      statusPill.classList.remove('warn');
+      mountVideoStudioPrompt({
+        host: ansBox,
+        query: q,
+        compact: false,
+        onPick: (sel) => void executePrimaryVideo(sel),
+        onCancel: () => {
+          ansBox.innerHTML = '';
+          statusPill.textContent = 'Web Results';
+          ansBox.appendChild(
+            renderSafeMarkdown(
+              contextText
+                ? contextText.slice(0, 340) + (contextText.length > 340 ? '…' : '')
+                : 'Video generation skipped — open **AI Chat** anytime to direct videos.'
+            )
+          );
+        },
+      });
+      return;
+    }
+
+    if (forceImageChooser || (!forcedTier && !forcedEngineXTier && !isVideoModelSelected() && !isAudioModelSelected() && shouldPromptImageStudio(q))) {
+      warnSlot.innerHTML = '';
+      statsSlot.innerHTML = '';
+      recheckSlot.innerHTML = '';
+      citeRow.innerHTML = '';
+      ansBox.innerHTML = '';
+      statusPill.textContent = 'Image Options';
+      statusPill.classList.remove('warn');
+      mountImageStudioPrompt({
+        host: ansBox,
+        query: q,
+        compact: false,
+        onPick: (sel) => void executePrimaryImage(sel),
+        onCancel: () => {
+          ansBox.innerHTML = '';
+          statusPill.textContent = 'Web Results';
+          ansBox.appendChild(
+            renderSafeMarkdown(
+              contextText
+                ? contextText.slice(0, 340) + (contextText.length > 340 ? '…' : '')
+                : 'Image generation skipped — open **AI Chat** anytime to generate images.'
+            )
+          );
+        },
+      });
+      return;
+    }
+
+    if (!forcedTier && !forcedEngineXTier && shouldPromptEngineXTier(q)) {
+      warnSlot.innerHTML = '';
+      statsSlot.innerHTML = '';
+      recheckSlot.innerHTML = '';
+      citeRow.innerHTML = '';
+      ansBox.innerHTML = '';
+      statusPill.textContent = 'Engine X Build Depth';
+      statusPill.classList.remove('warn');
+      mountEngineXTierPrompt({
+        host: ansBox,
+        query: q,
+        compact: false,
+        onPick: (exTier) => void executePrimary(chosen, undefined, false, exTier),
+        onCancel: () => {
+          ansBox.innerHTML = '';
+          statusPill.textContent = 'Web Results';
+          ansBox.appendChild(renderSafeMarkdown('Engine X 3D build skipped — open **AI Chat** to launch anytime.'));
+        },
+      });
+      return;
+    }
+
+    if (!forcedTier && !forcedEngineXTier && shouldPromptCoderTier(q, Boolean(tab.aiMemory?.lastCode))) {
       warnSlot.innerHTML = '';
       statsSlot.innerHTML = '';
       recheckSlot.innerHTML = '';
@@ -876,20 +2860,38 @@ function ddgBuildAIAssistCard(tab: DDGTab, q: string, contextText: string): HTML
 
     activePrimaryLounge?.destroy();
     activePrimaryLounge = null;
+    activePrimaryWaitPanel?.destroy();
+    activePrimaryWaitPanel = null;
     const coderTier = forcedTier;
-    const useLounge = Boolean(coderTier && CODER_TIER_CONFIG[coderTier].usesArcadeLounge);
-    const progNote = mk('div', 'ddg-progress-note', `Preparing ${AI_DEPTH_CONFIG[chosen].label}…`);
+    const engineXTier = forcedEngineXTier;
+    const useLounge = Boolean(engineXTier || (coderTier && CODER_TIER_CONFIG[coderTier].usesArcadeLounge));
+    const initialStage = `Preparing ${AI_DEPTH_CONFIG[chosen].label}…`;
     warnSlot.innerHTML = '';
     statsSlot.innerHTML = '';
     recheckSlot.innerHTML = '';
     citeRow.innerHTML = '';
     ansBox.innerHTML = '';
-    if (useLounge && coderTier) {
+    if (useLounge && engineXTier) {
+      const exCfg = ENGINE_X_TIER_CONFIG[engineXTier];
+      activePrimaryLounge = createBuildLounge({
+        tierId: engineXTier === 'slice' ? 'deep' : 'openworld',
+        customConfig: {
+          badge: exCfg.badge,
+          label: exCfg.label,
+          usesArcadeLounge: exCfg.usesArcadeLounge,
+          autoOpenArcade: exCfg.autoOpenArcade,
+          readyLabel: exCfg.readyLabel,
+        },
+      });
+      ansBox.appendChild(activePrimaryLounge.element);
+      statusPill.textContent = exCfg.badge;
+    } else if (useLounge && coderTier) {
       activePrimaryLounge = createBuildLounge({ tierId: coderTier });
       ansBox.appendChild(activePrimaryLounge.element);
       statusPill.textContent = CODER_TIER_CONFIG[coderTier].badge;
     } else {
-      ansBox.append(progNote, mk('div', 'skel'), mk('div', 'skel'));
+      activePrimaryWaitPanel = createResponseWaitPanel({ initialStage });
+      ansBox.appendChild(activePrimaryWaitPanel.element);
       statusPill.textContent = 'Scanning…';
     }
     statusPill.classList.remove('warn');
@@ -899,11 +2901,15 @@ function ddgBuildAIAssistCard(tab: DDGTab, q: string, contextText: string): HTML
       if (!card.isConnected) {
         activePrimaryLounge?.destroy();
         activePrimaryLounge = null;
+        activePrimaryWaitPanel?.destroy();
+        activePrimaryWaitPanel = null;
         return;
       }
       if (!isInterim) {
         activePrimaryLounge?.destroy();
         activePrimaryLounge = null;
+        activePrimaryWaitPanel?.destroy();
+        activePrimaryWaitPanel = null;
       }
       latestText = res.text || contextText?.slice(0, 260) || `Overview for ${cleanTopicLabel}.`;
       statusPill.textContent = res.engineLabel;
@@ -964,26 +2970,36 @@ function ddgBuildAIAssistCard(tab: DDGTab, q: string, contextText: string): HTML
         topic: tab.aiLastTopic || cleanTopicLabel,
         depth: chosen,
         coderTier,
+        engineXTier,
         convMemory: tab.aiMemory,
         onProgress: (msg) => {
-          progNote.textContent = msg;
+          activePrimaryWaitPanel?.setStage(msg);
         },
         onPercent: (pct, st) => {
           activePrimaryLounge?.setProgress(pct, st);
         },
         onInstant: (fastRes) => {
-          if (!useLounge) renderPayload(fastRes, true);
+          if (!useLounge && !activePrimaryWaitPanel?.hasUserInteracted()) {
+            activePrimaryWaitPanel?.destroy();
+            activePrimaryWaitPanel = null;
+            renderPayload(fastRes, true);
+          }
         },
       });
       if (activePrimaryLounge && activePrimaryLounge.hasUserInteracted()) {
-        statusPill.textContent = '✓ Ready (Play Game)';
+        statusPill.textContent = '✓ Ready (Waiting Lounge)';
         activePrimaryLounge.markReady(() => renderPayload(res, false));
+      } else if (activePrimaryWaitPanel && activePrimaryWaitPanel.hasUserInteracted()) {
+        statusPill.textContent = '✓ Ready (Shorts Open)';
+        activePrimaryWaitPanel.markReady(() => renderPayload(res, false));
       } else {
         renderPayload(res, false);
       }
     } catch (e: unknown) {
       activePrimaryLounge?.destroy();
       activePrimaryLounge = null;
+      activePrimaryWaitPanel?.destroy();
+      activePrimaryWaitPanel = null;
       statusPill.textContent = 'Fallback';
       statusPill.classList.add('warn');
       latestText = buildSmartFallbackReply(q, e instanceof Error ? e : undefined);
@@ -1026,22 +3042,136 @@ function ddgBuildAIAssistCard(tab: DDGTab, q: string, contextText: string): HTML
     threadBox.append(uTurn, aTurn);
     const chosen = normalizeDepthKey(forcedDepth || settings.aiDepth);
 
-    const runFollowUp = async (coderTier?: CoderTierId) => {
-      let fuLounge: BuildLoungeController | null = null;
-      const useLounge = Boolean(coderTier && CODER_TIER_CONFIG[coderTier].usesArcadeLounge);
-      const progNote = mk('div', 'ddg-progress-note', `Running ${AI_DEPTH_CONFIG[chosen].label}…`);
+    const runFollowUpImage = async (sel: ImageStudioSelection) => {
+      const tierCfg = IMAGE_TIER_CONFIG[sel.mode];
+      const isGif = sel.outputKind === 'gif';
+      const gifCfg = GIF_TIER_CONFIG[sel.gifTier || 'fast'];
+      const gifLabelText =
+        isGif && sel.gifTier === 'big'
+          ? `${gifCfg.label} (${(sel.gifBigRes || '4k').toUpperCase()})`
+          : gifCfg.label;
+      const fuLounge = createBuildLounge({
+        tierId: isGif && sel.gifTier === 'big' ? 'openworld' : isGif && sel.gifTier === 'hd' ? 'deep' : 'quick',
+        compact: true,
+        customConfig: isGif
+          ? {
+              badge: gifCfg.badge,
+              label: gifLabelText,
+              usesArcadeLounge: gifCfg.usesArcadeLounge,
+              autoOpenArcade: gifCfg.autoOpenArcade,
+              readyLabel: gifCfg.readyLabel,
+            }
+          : {
+              badge: tierCfg.badge,
+              label: tierCfg.label,
+              usesArcadeLounge: tierCfg.usesArcadeLounge,
+              autoOpenArcade: tierCfg.autoOpenArcade,
+              readyLabel: tierCfg.id === 'compare' ? '2 variations ready!' : tierCfg.id === 'ultra' ? 'Masterpiece ready!' : 'Draft ready!',
+            },
+      });
       aTurn.innerHTML = '';
-      if (useLounge && coderTier) {
+      aTurn.appendChild(fuLounge.element);
+
+      const renderFuImg = (imgRes: Awaited<ReturnType<typeof runImageStudioGeneration>>) => {
+        fuLounge.destroy();
+        const modelMsg: ChatMessage = {
+          role: 'model',
+          text: `Generated ${isGif ? 'GIF ' : ''}**${imgRes.meta.width} × ${imgRes.meta.height}** (${imgRes.meta.aspectRatio})`,
+          topic: tab.aiLastTopic || fq,
+          engineLabel: imgRes.engineLabel,
+          queryForDepth: fq,
+          imageTier: sel.mode,
+          images: imgRes.images,
+          imageMeta: imgRes.meta,
+          selectedImageIdx: imgRes.images.length > 1 ? 0 : undefined,
+        };
+        aTurn.innerHTML = '';
+        aTurn.appendChild(
+          renderImageResultBlock(modelMsg, {
+            compact: true,
+            onSelectCompare: (idx) => {
+              modelMsg.selectedImageIdx = idx;
+              saveDDGSession();
+              renderFuImg(imgRes);
+            },
+            onRerun: () => {
+              mountImageStudioPrompt({
+                host: aTurn,
+                query: fq,
+                compact: true,
+                initialOutputKind: sel.outputKind === 'gif' ? 'gif' : undefined,
+                initialGifTier: sel.gifTier,
+                initialGifBigRes: sel.gifBigRes,
+                initialGifDurationSec: sel.gifDurationSec,
+                initialMode: sel.mode,
+                initialResolution: sel.resolution,
+                onPick: (nextSel) => void runFollowUpImage(nextSel),
+              });
+            },
+          })
+        );
+        if (!Array.isArray(tab.aiThread)) tab.aiThread = [];
+        tab.aiThread.push({ role: 'user', text: fq, topic: tab.aiLastTopic }, modelMsg);
+        refreshMemPill();
+        saveDDGSession();
+        ddgRenderChrome();
+      };
+
+      try {
+        const imgRes = await runImageStudioGeneration(fq, sel, {
+          onPercent: (pct, st) => fuLounge.setProgress(pct, st),
+        });
+        if (fuLounge.hasUserInteracted()) {
+          fuLounge.markReady(() => renderFuImg(imgRes));
+        } else {
+          renderFuImg(imgRes);
+        }
+      } catch (e: unknown) {
+        fuLounge.destroy();
+        aTurn.innerHTML = '';
+        aTurn.appendChild(renderSafeMarkdown(`Could not generate image: ${e instanceof Error ? e.message : 'Network error'}`));
+        const retry = mk('button', 'btn btn-accent', '↻ Retry Image');
+        retry.type = 'button';
+        retry.style.marginTop = '6px';
+        retry.onclick = () => void runFollowUpImage(sel);
+        aTurn.appendChild(retry);
+      }
+    };
+
+    const runFollowUp = async (coderTier?: CoderTierId, engineXTier?: EngineXTierId) => {
+      let fuLounge: BuildLoungeController | null = null;
+      let fuWaitPanel: ResponseWaitPanelController | null = null;
+      const useLounge = Boolean(engineXTier || (coderTier && CODER_TIER_CONFIG[coderTier].usesArcadeLounge));
+      const initialStage = `Running ${AI_DEPTH_CONFIG[chosen].label}…`;
+      aTurn.innerHTML = '';
+      if (useLounge && engineXTier) {
+        const exCfg = ENGINE_X_TIER_CONFIG[engineXTier];
+        fuLounge = createBuildLounge({
+          tierId: engineXTier === 'slice' ? 'deep' : 'openworld',
+          compact: true,
+          customConfig: {
+            badge: exCfg.badge,
+            label: exCfg.label,
+            usesArcadeLounge: exCfg.usesArcadeLounge,
+            autoOpenArcade: exCfg.autoOpenArcade,
+            readyLabel: exCfg.readyLabel,
+          },
+        });
+        aTurn.appendChild(fuLounge.element);
+      } else if (useLounge && coderTier) {
         fuLounge = createBuildLounge({ tierId: coderTier, compact: true });
         aTurn.appendChild(fuLounge.element);
       } else {
-        aTurn.append(progNote, mk('div', 'skel'));
+        fuWaitPanel = createResponseWaitPanel({ initialStage, compact: true });
+        aTurn.appendChild(fuWaitPanel.element);
       }
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const renderFuResult = (res: any) => {
         fuLounge?.destroy();
         fuLounge = null;
+        fuWaitPanel?.destroy();
+        fuWaitPanel = null;
         const reply = res.text || 'Done.';
         aTurn.innerHTML = '';
         if (res.warnUnchecked) aTurn.appendChild(ddgBuildQuickWarningBanner((nextD) => void sendFollowUp(fq, nextD, coderTier)));
@@ -1109,10 +3239,11 @@ function ddgBuildAIAssistCard(tab: DDGTab, q: string, contextText: string): HTML
           topic: tab.aiLastTopic,
           depth: chosen,
           coderTier,
+          engineXTier,
           baseCode,
           convMemory: tab.aiMemory,
           onProgress: (msg) => {
-            progNote.textContent = msg;
+            fuWaitPanel?.setStage(msg);
           },
           onPercent: (pct, st) => {
             fuLounge?.setProgress(pct, st);
@@ -1120,17 +3251,42 @@ function ddgBuildAIAssistCard(tab: DDGTab, q: string, contextText: string): HTML
         });
         if (fuLounge && fuLounge.hasUserInteracted()) {
           fuLounge.markReady(() => renderFuResult(res));
+        } else if (fuWaitPanel && fuWaitPanel.hasUserInteracted()) {
+          fuWaitPanel.markReady(() => renderFuResult(res));
         } else {
           renderFuResult(res);
         }
       } catch (e: unknown) {
         fuLounge?.destroy();
+        fuWaitPanel?.destroy();
         aTurn.innerHTML = '';
         aTurn.appendChild(renderSafeMarkdown(buildSmartFallbackReply(fq, e instanceof Error ? e : undefined)));
       }
     };
 
-    if (!forcedTier && shouldPromptCoderTier(fq, Boolean(baseCode || tab.aiMemory?.lastCode))) {
+    if (!forcedTier && !baseCode && shouldPromptImageStudio(fq)) {
+      mountImageStudioPrompt({
+        host: aTurn,
+        query: fq,
+        compact: true,
+        onPick: (sel) => void runFollowUpImage(sel),
+        onCancel: () => {
+          uTurn.remove();
+          aTurn.remove();
+        },
+      });
+    } else if (!forcedTier && shouldPromptEngineXTier(fq)) {
+      mountEngineXTierPrompt({
+        host: aTurn,
+        query: fq,
+        compact: true,
+        onPick: (exTier) => void runFollowUp(undefined, exTier),
+        onCancel: () => {
+          uTurn.remove();
+          aTurn.remove();
+        },
+      });
+    } else if (!forcedTier && shouldPromptCoderTier(fq, Boolean(baseCode || tab.aiMemory?.lastCode))) {
       mountCoderTierPrompt({
         host: aTurn,
         query: fq,
@@ -1148,10 +3304,14 @@ function ddgBuildAIAssistCard(tab: DDGTab, q: string, contextText: string): HTML
   return card;
 }
 
-export function ddgRenderAIChat(vp: HTMLElement, initialQ = ''): void {
+export function ddgRenderAIChat(vp: HTMLElement, initialQ = '', requestedTab?: 'chat' | 'gaming'): void {
   const t = ddgActive();
   if (!t) return;
   if (!t.aiMemory) t.aiMemory = createEmptyConvMemory();
+  if (requestedTab) t.aiWorkspaceTab = requestedTab;
+  else if (!t.aiWorkspaceTab) t.aiWorkspaceTab = isGamingModelSelected() ? 'gaming' : 'chat';
+  const activeWorkspaceTab: 'chat' | 'gaming' = t.aiWorkspaceTab === 'gaming' ? 'gaming' : 'chat';
+
   const modeLabel = () =>
     settings.aiMode === 'web'
       ? '🌐 Web AI'
@@ -1160,62 +3320,260 @@ export function ddgRenderAIChat(vp: HTMLElement, initialQ = ''): void {
       : serverAiState.configured
       ? '⚡ Auto (Gemini)'
       : '🌐 Auto (Web)';
-  const modelOptionsHtml = AI_MODEL_OPTIONS.map(
-    ([id, label]) => `<option value="${esc(id)}" ${settings.aiModel === id ? 'selected' : ''}>${esc(label)}</option>`
-  ).join('');
-  vp.innerHTML = `<div class="ddg-sr-wrap" style="max-width:820px;">
+  const curEntry = getModelEntry(settings.aiModel);
+  const modelBtnCls = isUltraModelSelected()
+    ? ' ultra'
+    : isGifUltraModelSelected()
+    ? ' gifultra'
+    : isEngineXModelSelected()
+    ? ' enginex'
+    : isGamingModelSelected()
+    ? ' gaming'
+    : isCodingModelSelected()
+    ? ' coder'
+    : isImageModelSelected()
+    ? ' imager'
+    : isVideoModelSelected()
+    ? ' video'
+    : isAudioModelSelected()
+    ? ' audio'
+    : '';
+  vp.innerHTML = `<div class="ddg-sr-wrap" style="max-width:980px;">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
-      <h2>✨ AI Chat</h2>
+      <div class="ddg-ai-place-tabs" role="tablist" aria-label="AI Workspace Tabs">
+        <button type="button" class="ddg-ai-place-tab${activeWorkspaceTab === 'chat' ? ' active' : ''}" id="ddg-ai-tab-chat" role="tab" aria-selected="${activeWorkspaceTab === 'chat'}">✨ AI Chat</button>
+        <button type="button" class="ddg-ai-place-tab gaming${activeWorkspaceTab === 'gaming' ? ' active' : ''}" id="ddg-ai-tab-gaming" role="tab" aria-selected="${activeWorkspaceTab === 'gaming'}">🎮 Gaming <span class="ddg-ai-place-sub">All Games &amp; Wikis</span></button>
+      </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-        <select class="ddg-chat-model-sel${isCodingModelSelected() ? ' coder' : ''}" id="ddg-chat-model" title="Select AI model">${modelOptionsHtml}</select>
-        <button class="ddg-mem-pill" id="ddg-chat-mem">🧠 Memory</button>
+        <button type="button" class="ddg-chat-model-sel${modelBtnCls}" id="ddg-chat-model-btn" title="Choose AI model (Chat, Coding, Gaming, Images, Video, or Audio Models)">${esc(`${curEntry.icon} ${curEntry.shortLabel} ▾`)}</button>
+        ${activeWorkspaceTab === 'chat' ? `<button class="ddg-mem-pill" id="ddg-chat-mem">🧠 Memory</button>
+        <button type="button" class="btn ddg-genius-btn${settings.aiDeepThink ? ' active' : ''}" id="ddg-chat-genius" title="2-Pass Genius Verification & High Thinking">${settings.aiDeepThink ? '🧠 Genius ON' : '🧠 Genius OFF'}</button>
         <button class="btn" id="ddg-chat-depth">🔬 ${esc(ddgDepthLabel())}</button>
         <button class="btn" id="ddg-chat-mode">${esc(modeLabel())}</button>
         <button class="btn" id="ddg-chat-settings">⚙️ AI</button>
         <button class="btn" id="ddg-chat-edu">🎓 EDU</button>
         <button class="btn" id="ddg-chat-save">Save</button>
-        <button class="btn" id="ddg-chat-clear">New Chat</button>
+        <button class="btn" id="ddg-chat-clear">New Chat</button>` : `<button class="btn" id="ddg-chat-settings">⚙️ AI</button>`}
       </div>
     </div>
-    <div id="ddg-chat-log" style="display:flex;flex-direction:column;gap:10px;min-height:220px;"></div>
-    <div id="ddg-chat-chips" class="ddg-fu-chips" style="margin-top:2px;"></div>
-    <div id="ddg-chat-level-slot"></div>
-    <div class="ddg-fu-row" style="margin-top:4px;">
-      <input id="ddg-chat-in" placeholder="${isCodingModelSelected() ? "Ask DDG Code 27 to write, debug, or explain code (HTML runs live in ▶ Preview)…" : "Ask anything — e.g. 'best video game' then 'so which one'…"}">
-      <button class="btn btn-ddg" style="border-radius:99px;padding:0 16px;" id="ddg-chat-go">Send</button>
+    <div id="ddg-ai-gaming-host" style="display:${activeWorkspaceTab === 'gaming' ? 'block' : 'none'};"></div>
+    <div id="ddg-ai-chat-host" style="display:${activeWorkspaceTab === 'chat' ? 'block' : 'none'};">
+      <div id="ddg-chat-log" style="display:flex;flex-direction:column;gap:10px;min-height:220px;"></div>
+      <div id="ddg-chat-chips" class="ddg-fu-chips" style="margin-top:2px;"></div>
+      <div id="ddg-chat-level-slot"></div>
+      <div id="ddg-chat-ref-slot"></div>
+      <div class="ddg-fu-row" style="margin-top:4px;">
+        <input id="ddg-chat-in" placeholder="${isUltraModelSelected() ? 'Ask 2.4 Ultra to sweep 60 databases & write a cited report…' : isGifUltraModelSelected() ? 'Describe a 1080p looping GIF for Phone (9:16) or PC (16:9)…' : isEngineXModelSelected() ? "Describe a 3D game, open world, faction AI & storyline for DDG Engine X…" : isCodingModelSelected() ? "Ask DDG Code 27 to write, debug, or explain code (HTML runs live in ▶ Preview)…" : isImageModelSelected() ? "Describe an image or animated GIF for DDG Image 27 (e.g. 'Golden Gate Bridge at neon sunset')…" : isVideoModelSelected() ? "Describe a 5s–5m video for DDG Video 27 (e.g. '30s cyberpunk rain city short film')…" : isAudioModelSelected() ? "Describe 5s–2h audio for DDG Audio 27 (e.g. '1h warm rain & ambient piano')…" : "Ask anything — e.g. 'best video game' then 'so which one'…"}">
+        <button class="btn btn-ddg" style="border-radius:99px;padding:0 16px;" id="ddg-chat-go">Send</button>
+      </div>
     </div>
   </div>`;
+
+  const tabChatBtn = document.getElementById('ddg-ai-tab-chat');
+  const tabGamingBtn = document.getElementById('ddg-ai-tab-gaming');
+  if (tabChatBtn) {
+    tabChatBtn.onclick = () => {
+      t.aiWorkspaceTab = 'chat';
+      if (isGamingModelSelected()) settings.aiModel = 'gemini-helium';
+      t.url = 'ddg://ai';
+      t.title = 'AI Chat';
+      saveDDGSession();
+      ddgRenderChrome();
+      ddgRenderAIChat(vp, '', 'chat');
+    };
+  }
+  if (tabGamingBtn) {
+    tabGamingBtn.onclick = () => {
+      t.aiWorkspaceTab = 'gaming';
+      settings.aiModel = GAMING_MODEL_ID;
+      t.url = 'ddg://ai?tab=gaming';
+      t.title = 'Gaming AI';
+      osHooks.applySettings?.();
+      syncAllInlineLevelBars();
+      saveDDGSession();
+      ddgRenderChrome();
+      ddgRenderAIChat(vp, '', 'gaming');
+    };
+  }
+
+  if (activeWorkspaceTab === 'gaming') {
+    const gHost = document.getElementById('ddg-ai-gaming-host')!;
+    const gModelBtn = document.getElementById('ddg-chat-model-btn') as HTMLButtonElement | null;
+    if (gModelBtn) {
+      gModelBtn.onclick = () => {
+        openModelPickerPopover(gModelBtn, (modelId) => {
+          settings.aiModel = modelId;
+          osHooks.applySettings?.();
+          syncAllInlineLevelBars();
+          const next = getModelEntry(modelId);
+          toast('AI Model', next.label, next.icon);
+          if (modelId !== GAMING_MODEL_ID) {
+            t.aiWorkspaceTab = 'chat';
+            t.url = 'ddg://ai';
+            t.title = 'AI Chat';
+            saveDDGSession();
+            ddgRenderChrome();
+            ddgRenderAIChat(vp, '', 'chat');
+          }
+        });
+      };
+    }
+    const gSetBtn = document.getElementById('ddg-chat-settings');
+    if (gSetBtn) gSetBtn.onclick = () => ddgNav('ddg://settings');
+    if (initialQ && t.url.includes('tab=gaming')) {
+      t.url = 'ddg://ai?tab=gaming';
+      saveDDGSession();
+      ddgRenderChrome();
+    }
+    mountGamingWorkspace({
+      host: gHost,
+      initialQuery: initialQ,
+      onOpenUrl: (u) => ddgNav(u),
+    });
+    return;
+  }
+
   const log = document.getElementById('ddg-chat-log')!;
   const inp = document.getElementById('ddg-chat-in') as HTMLInputElement;
   const lvlSlot = document.getElementById('ddg-chat-level-slot')!;
+  const refSlot = document.getElementById('ddg-chat-ref-slot')!;
   const chatChips = document.getElementById('ddg-chat-chips')!;
-  const modelSel = document.getElementById('ddg-chat-model') as HTMLSelectElement;
+  const modelBtn = document.getElementById('ddg-chat-model-btn') as HTMLButtonElement;
   const depthBtn = document.getElementById('ddg-chat-depth')!;
   const modeBtn = document.getElementById('ddg-chat-mode')!;
   const memBtn = document.getElementById('ddg-chat-mem');
 
+  let pendingImageRef: ImageReferencePayload | null = null;
+
+  const renderRefStrip = () => {
+    refSlot.innerHTML = '';
+    if (!pendingImageRef) return;
+    const strip = mk('div', 'img-ref-strip');
+    const thumb = mk('img', 'img-ref-thumb');
+    thumb.src = pendingImageRef.dataUrl;
+    thumb.alt = pendingImageRef.label || 'Reference';
+    const txt = mk('span', 'img-ref-txt', `Editing reference: ${pendingImageRef.label || 'Selected Image'}`);
+    const clr = mk('button', 'btn', 'Clear');
+    clr.type = 'button';
+    clr.style.cssText = 'padding:2px 9px;font-size:11px;';
+    clr.onclick = () => {
+      pendingImageRef = null;
+      renderRefStrip();
+      syncModelUI();
+    };
+    strip.append(thumb, txt, clr);
+    refSlot.appendChild(strip);
+  };
+
   const syncModelUI = () => {
+    const isUltra = isUltraModelSelected();
+    const isGifUltra = isGifUltraModelSelected();
+    const isEx = isEngineXModelSelected();
     const isCoder = isCodingModelSelected();
-    modelSel.classList.toggle('coder', isCoder);
-    inp.placeholder = isCoder
+    const isImage = isImageModelSelected();
+    const isVideo = isVideoModelSelected();
+    const isAudio = isAudioModelSelected();
+    const mEntry = getModelEntry(settings.aiModel);
+    modelBtn.textContent = `${mEntry.icon} ${mEntry.shortLabel} ▾`;
+    modelBtn.classList.toggle('ultra', isUltra);
+    modelBtn.classList.toggle('gifultra', isGifUltra);
+    modelBtn.classList.toggle('enginex', isEx);
+    modelBtn.classList.toggle('coder', isCoder);
+    modelBtn.classList.toggle('imager', isImage);
+    modelBtn.classList.toggle('video', isVideo);
+    modelBtn.classList.toggle('audio', isAudio);
+    inp.placeholder = pendingImageRef
+      ? isGifUltra
+        ? 'Describe motion & mood to animate this reference image as a 1080p GIF…'
+        : 'Describe what to change or add to the selected image…'
+      : isUltra
+      ? 'Ask 2.4 Ultra to sweep 60 databases & write a cited report…'
+      : isGifUltra
+      ? 'Describe a 1080p looping GIF for Phone (9:16) or PC (16:9)…'
+      : isEx
+      ? "Describe a 3D game, open world, faction AI & storyline for DDG Engine X…"
+      : isCoder
       ? "Ask DDG Code 27 to write, debug, or explain code (HTML runs live in ▶ Preview)…"
+      : isImage
+      ? "Describe an image or animated GIF for DDG Image 27 (e.g. 'Golden Gate Bridge at neon sunset')…"
+      : isVideo
+      ? "Describe a 5s–5m video for DDG Video 27 (e.g. '30s cyberpunk rain city short film')…"
+      : isAudio
+      ? "Describe 5s–2h audio for DDG Audio 27 (e.g. '1h warm rain & ambient piano')…"
       : "Ask anything — e.g. 'best video game' then 'so which one'…";
+    lvlSlot.innerHTML = '';
+    if (isUltra) {
+      lvlSlot.appendChild(mountUltraDepthBar({ initial: getSavedUltraDepth(), compact: false }));
+    } else if (isGifUltra) {
+      mountGifUltraControlStrip(lvlSlot);
+    } else {
+      lvlSlot.appendChild(createInlineLevelBar({ compact: false, focusInput: inp, labelText: 'Check level:' }));
+    }
     chatChips.innerHTML = '';
-    if (isCoder) {
+    if (isUltra) {
+      ULTRA_STARTER_PROMPTS.forEach((p) => {
+        const b = mk('button', 'ddg-fu-chip ultra', p);
+        b.onclick = () => send(p);
+        chatChips.appendChild(b);
+      });
+    } else if (isGifUltra) {
+      GIF_ULTRA_STARTER_PROMPTS.forEach((p) => {
+        const b = mk('button', 'ddg-fu-chip gifultra', p);
+        b.onclick = () => send(p);
+        chatChips.appendChild(b);
+      });
+    } else if (isEx) {
+      ENGINE_X_STARTER_PROMPTS.forEach((p) => {
+        const b = mk('button', 'ddg-fu-chip enginex', p);
+        b.onclick = () => send(p);
+        chatChips.appendChild(b);
+      });
+    } else if (isCoder) {
       CODING_STARTER_PROMPTS.forEach((p) => {
         const b = mk('button', 'ddg-fu-chip', p);
         b.onclick = () => send(p);
         chatChips.appendChild(b);
       });
+    } else if (isImage) {
+      IMAGE_STARTER_PROMPTS.forEach((p) => {
+        const b = mk('button', 'ddg-fu-chip', p);
+        b.onclick = () => send(p);
+        chatChips.appendChild(b);
+      });
+    } else if (isVideo) {
+      VIDEO_STARTER_PROMPTS.forEach((p) => {
+        const b = mk('button', 'ddg-fu-chip', p);
+        b.onclick = () => send(p);
+        chatChips.appendChild(b);
+      });
+    } else if (isAudio) {
+      AUDIO_STARTER_PROMPTS.forEach((p) => {
+        const b = mk('button', 'ddg-fu-chip audio', p);
+        b.onclick = () => send(p);
+        chatChips.appendChild(b);
+      });
     }
   };
-  modelSel.onchange = () => {
-    settings.aiModel = modelSel.value;
-    osHooks.applySettings?.();
-    ddgRenderChrome();
-    syncModelUI();
-    if (!t.aiThread.length) draw();
-    toast('AI Model', ddgModelLabel(), isCodingModelSelected() ? '🧑‍💻' : '✨');
+  modelBtn.onclick = () => {
+    openModelPickerPopover(modelBtn, (modelId) => {
+      settings.aiModel = modelId;
+      osHooks.applySettings?.();
+      ddgRenderChrome();
+      syncAllInlineLevelBars();
+      const next = getModelEntry(modelId);
+      toast('AI Model', next.label, next.icon);
+      if (modelId === GAMING_MODEL_ID) {
+        t.aiWorkspaceTab = 'gaming';
+        t.url = 'ddg://ai?tab=gaming';
+        t.title = 'Gaming AI';
+        saveDDGSession();
+        ddgRenderChrome();
+        ddgRenderAIChat(vp, '', 'gaming');
+        return;
+      }
+      syncModelUI();
+      if (!t.aiThread.length) draw();
+    });
   };
 
   const updateMemBadge = () => {
@@ -1233,8 +3591,21 @@ export function ddgRenderAIChat(vp: HTMLElement, initialQ = ''): void {
       card.scrollIntoView({ behavior: 'smooth', block: 'end' });
     };
   }
-  lvlSlot.appendChild(createInlineLevelBar({ compact: false, focusInput: inp, labelText: 'Check level:' }));
+  // level/depth bar managed inside syncModelUI()
   document.getElementById('ddg-chat-settings')!.onclick = () => ddgNav('ddg://settings');
+  const geniusBtn = document.getElementById('ddg-chat-genius');
+  if (geniusBtn) {
+    geniusBtn.onclick = () => {
+      settings.aiDeepThink = !settings.aiDeepThink;
+      osHooks.applySettings?.();
+      syncAllInlineLevelBars();
+      toast(
+        'Genius Reasoning',
+        settings.aiDeepThink ? '2-Pass Deep Verification & High Thinking ON' : 'Fast Single-Pass Mode ON',
+        '🧠'
+      );
+    };
+  }
   depthBtn.onclick = () => {
     settings.aiDepth = ASTRO_DEPTH_KEYS[(ASTRO_DEPTH_KEYS.indexOf(normalizeDepthKey(settings.aiDepth)) + 1) % ASTRO_DEPTH_KEYS.length];
     osHooks.applySettings?.();
@@ -1249,7 +3620,143 @@ export function ddgRenderAIChat(vp: HTMLElement, initialQ = ''): void {
   };
 
   const activeLounges = new Map<ChatMessage, BuildLoungeController>();
+  const activeWaitPanels = new Map<ChatMessage, ResponseWaitPanelController>();
   let pendingTierCancel: (() => void) | null = null;
+
+  const activateEditReference = async (item: GeneratedImageItem) => {
+    pendingImageRef = await snapshotImageItemToPng(item);
+    if (!isImageModelSelected()) {
+      settings.aiModel = IMAGE_MODEL_ID;
+      osHooks.applySettings?.();
+      syncAllInlineLevelBars();
+      ddgRenderChrome();
+    }
+    renderRefStrip();
+    syncModelUI();
+    inp.focus();
+    toast('Edit Mode', 'Describe your changes and press Send', '🎨');
+  };
+
+  const openImageRerunChooser = (msg: ChatMessage) => {
+    const prompt = msg.queryForDepth || msg.imageMeta?.prompt || 'Generated artwork';
+    pendingTierCancel?.();
+    const chooserTurn = mk('div', 'ddg-ai-turn ddg-ai-body');
+    log.appendChild(chooserTurn);
+    const cancelChooser = () => {
+      pendingTierCancel = null;
+      chooserTurn.remove();
+    };
+    pendingTierCancel = cancelChooser;
+    mountImageStudioPrompt({
+      host: chooserTurn,
+      query: prompt,
+      compact: false,
+      hasReferenceImage: Boolean(pendingImageRef),
+      initialOutputKind: msg.imageMeta?.outputKind === 'gif' ? 'gif' : undefined,
+      initialGifTier: msg.imageMeta?.gifTier,
+      initialGifBigRes: msg.imageMeta?.gifBigRes,
+      initialGifDurationSec: msg.imageMeta?.gifDurationSec,
+      initialMode: msg.imageMeta?.mode,
+      initialResolution: msg.imageMeta?.resolution,
+      onPick: (sel) => {
+        pendingTierCancel = null;
+        chooserTurn.remove();
+        const refSnap = pendingImageRef;
+        pendingImageRef = null;
+        renderRefStrip();
+        syncModelUI();
+        t.aiThread.push({ role: 'user', text: prompt });
+        const pendingMsg: ChatMessage = {
+          role: 'model',
+          text: '',
+          queryForDepth: prompt,
+          pending: true,
+          imageTier: sel.mode,
+        };
+        t.aiThread.push(pendingMsg);
+        saveDDGSession();
+        void executeImageMsg(pendingMsg, prompt, sel, refSnap);
+      },
+      onCancel: cancelChooser,
+    });
+    chooserTurn.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  };
+
+  const openVideoRerunChooser = (msg: ChatMessage) => {
+    const prompt = msg.queryForDepth || msg.videoMeta?.prompt || 'Generated video';
+    pendingTierCancel?.();
+    const chooserTurn = mk('div', 'ddg-ai-turn ddg-ai-body');
+    log.appendChild(chooserTurn);
+    const cancelChooser = () => {
+      pendingTierCancel = null;
+      chooserTurn.remove();
+    };
+    pendingTierCancel = cancelChooser;
+    mountVideoStudioPrompt({
+      host: chooserTurn,
+      query: prompt,
+      compact: false,
+      initialTier: msg.videoMeta?.videoTier,
+      initialBigRes: msg.videoMeta?.videoBigRes,
+      initialDurationSec: msg.videoMeta?.durationSec,
+      onPick: (sel) => {
+        pendingTierCancel = null;
+        chooserTurn.remove();
+        t.aiThread.push({ role: 'user', text: prompt });
+        const pendingMsg: ChatMessage = {
+          role: 'model',
+          text: '',
+          queryForDepth: prompt,
+          pending: true,
+        };
+        t.aiThread.push(pendingMsg);
+        saveDDGSession();
+        void executeVideoMsg(pendingMsg, prompt, sel);
+      },
+      onCancel: cancelChooser,
+    });
+    chooserTurn.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  };
+
+  const openAudioRerunChooser = (msg: ChatMessage) => {
+    const prompt = msg.queryForDepth || msg.audioMeta?.prompt || 'Ambient audio';
+    pendingTierCancel?.();
+    const chooserTurn = mk('div', 'ddg-ai-turn ddg-ai-body');
+    log.appendChild(chooserTurn);
+    const cancelChooser = () => {
+      pendingTierCancel = null;
+      chooserTurn.remove();
+    };
+    pendingTierCancel = cancelChooser;
+    mountAudioStudioPrompt({
+      container: chooserTurn,
+      query: prompt,
+      initialTier: msg.audioMeta?.audioTier,
+      initialDurationSec: msg.audioMeta?.durationSec,
+      initialStyle: msg.audioMeta?.style,
+      initialChannels: msg.audioMeta?.channels,
+      initialFormat: msg.audioMeta?.format,
+      initialReverb: msg.audioMeta?.reverb,
+      initialWarmth: msg.audioMeta?.warmth,
+      initialAutoFade: msg.audioMeta?.autoFade,
+      onChoose: (sel) => {
+        pendingTierCancel = null;
+        chooserTurn.remove();
+        t.aiThread.push({ role: 'user', text: prompt });
+        const pendingMsg: ChatMessage = {
+          role: 'model',
+          text: '',
+          queryForDepth: prompt,
+          pending: true,
+        };
+        t.aiThread.push(pendingMsg);
+        saveDDGSession();
+        void executeAudioMsg(pendingMsg, prompt, sel);
+      },
+      onCancel: cancelChooser,
+    });
+    chooserTurn.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  };
 
   const draw = () => {
     log.innerHTML = '';
@@ -1259,8 +3766,20 @@ export function ddgRenderAIChat(vp: HTMLElement, initialQ = ''): void {
         mk(
           'div',
           'ddg-ai-turn',
-          isCodingModelSelected()
+          isUltraModelSelected()
+            ? '🌐 Model 2.4 Ultra is active — pick Fast (15 sources), Deep (35 sources), or Exhaustive (60 sources) to search encyclopedias, scientific journals, code & AI registries, books, archives, news, laws, public data, communities & media with one cited report.'
+            : isGifUltraModelSelected()
+            ? '🎞️ GIF Ultra 1080p is active — GIF-only studio for Phone 9:16 (1080×1920) & PC 16:9 (1920×1080), 0.5s–20s loops, 24 / 30 / 60 / 120 fps, Gemini-directed multi-layer motion, and off-thread Floyd-Steinberg / Ordered 8×8 / Atkinson dithering with instant re-encode and 100% pixel loupe.'
+            : isEngineXModelSelected()
+            ? '🧊 DDG Engine X (3D Worlds & AI) is active — choose 2-Pass Vertical Slice, 3-Pass Open World RPG, or 4-Pass Epic World & Saga. Outputs self-contained HTML5 Canvas 3D worlds with faction AI, NPC memory & branching endings.'
+            : isCodingModelSelected()
             ? '🧑‍💻 DDG Code 27 (Coding Pro) is active — choose ⚡ 1–2s (fast retro prototype), 🎮 ~8s, or 🌍 ~15s before every coding build (and click 🔧 Update on any game to modify or upgrade it!).'
+            : isImageModelSelected()
+            ? '🎨 DDG Image 27 (Studio) is active — choose Still Image (360p–8K) or 24 fps Animated GIF (1 Fast 720p, 2 HD 1440p, or 3 Big Project ~5m 4K/8K).'
+            : isVideoModelSelected()
+            ? '🎬 DDG Video 27 (Cinema) is active — direct 5s to 5m multi-scene videos with captions, ambient soundtrack, chapter scrubbing, fullscreen cinema & downloadable WebM export (1 Fast 720p, 2 HD 1440p, or 3 Big Project ~5m 4K/8K).'
+            : isAudioModelSelected()
+            ? '🎧 DDG Audio 27 (Studio) is active — compose 5s to 2h audio with Standard (44.1 kHz/16-bit), Studio HD (48 kHz/24-bit), or Master Hi-Fi (96 kHz/32-bit float), Spatial 3D, reverb, bass warmth, sleep timer & WAV/WebM export.'
             : '🧠 Memory is on for this tab — I remember facts, options, topics, and follow-ups like "so which one" or "why?" until you click "New Chat" or close this tab.'
         )
       );
@@ -1270,8 +3789,11 @@ export function ddgRenderAIChat(vp: HTMLElement, initialQ = ''): void {
       const d = mk('div', 'ddg-ai-turn ' + (m.role === 'user' ? 'user' : 'ddg-ai-body'));
       if (m.pending) {
         const lounge = activeLounges.get(m);
+        const waitPanel = activeWaitPanels.get(m);
         if (lounge) {
           d.appendChild(lounge.element);
+        } else if (waitPanel) {
+          d.appendChild(waitPanel.element);
         } else {
           const pn = mk('div', 'ddg-progress-note', m.progress || 'Scanning…');
           m._progEl = pn;
@@ -1285,48 +3807,439 @@ export function ddgRenderAIChat(vp: HTMLElement, initialQ = ''): void {
         }
         const tBar = ddgBuildTelemetryBar(m.stats);
         if (tBar) d.appendChild(tBar);
-        d.appendChild(renderSafeMarkdown(m.text));
-        if (m.engineLabel) d.appendChild(mk('div', 'ddg-engine-tag', m.engineLabel));
-        if (!m.interim && m.queryForDepth) {
+        if (m.images?.length) {
           d.appendChild(
-            ddgBuildRecheckBar(m.depthKey || settings.aiDepth, (nextD) => {
-              settings.aiDepth = nextD;
-              osHooks.applySettings?.();
-              syncAllInlineLevelBars();
-              void executeMsg(m, m.queryForDepth!, nextD, m.coderTier);
+            renderImageResultBlock(m, {
+              onSelectCompare: (idx) => {
+                m.selectedImageIdx = idx;
+                saveDDGSession();
+                draw();
+              },
+              onEditImage: (item) => void activateEditReference(item),
+              onRerun: () => openImageRerunChooser(m),
             })
           );
-        }
-        if (m.sources?.length) {
-          const sRow = mk('div', 'ddg-cite-row');
-          ddgAppendSources(sRow, m.sources);
-          d.appendChild(sRow);
+          if (m.engineLabel) d.appendChild(mk('div', 'ddg-engine-tag', m.engineLabel));
+        } else if (m.videoMeta && !m.isError) {
+          d.appendChild(
+            renderVideoResultBlock(m, {
+              onRerun: () => openVideoRerunChooser(m),
+              onOpenSource: (url) => ddgNav(url),
+            })
+          );
+          if (m.engineLabel) d.appendChild(mk('div', 'ddg-engine-tag', m.engineLabel));
+        } else if (m.ultraMeta) {
+          let ctrl = activeUltraControllers.get(m);
+          if (!ctrl) {
+            const um = m.ultraMeta;
+            ctrl = renderUltraWorkspace({
+              meta: um,
+              inChat: true,
+              onOpenUrl: (url) => ddgNav(url),
+              onRerunDepth: (nextD) => {
+                setSavedUltraDepth(nextD);
+                startUltraChatTurn(um.query, nextD, m);
+              },
+            });
+            const sh = activeUltraStreams.get(m);
+            if (sh) ctrl.setHandle(sh);
+            activeUltraControllers.set(m, ctrl);
+          }
+          d.appendChild(ctrl.root);
+          if (m.engineLabel) d.appendChild(mk('div', 'ddg-engine-tag', m.engineLabel));
+        } else if (m.gifUltraMeta) {
+          d.appendChild(
+            renderGifUltraCard(m, {
+              onCancel: () => {
+                activeGifUltraAborts.get(m)?.abort();
+                activeGifUltraAborts.delete(m);
+                saveDDGSession();
+                draw();
+              },
+              onRetry: () => {
+                startGifUltraTurn(m.gifUltraMeta!.prompt, m);
+              },
+              onRefresh: () => {
+                saveDDGSession();
+                draw();
+              },
+            })
+          );
+          if (m.engineLabel) d.appendChild(mk('div', 'ddg-engine-tag', m.engineLabel));
+        } else if (m.audioMeta && !m.isError) {
+          d.appendChild(
+            renderAudioResultBlock(m, {
+              onRerun: () => openAudioRerunChooser(m),
+            })
+          );
+          if (m.engineLabel) d.appendChild(mk('div', 'ddg-engine-tag', m.engineLabel));
+        } else {
+          d.appendChild(renderSafeMarkdown(m.text));
+          if (m.isError && m.imageMeta) {
+            const retryRow = mk('div');
+            retryRow.style.cssText = 'display:flex;gap:8px;margin-top:8px;';
+            const retryBtn = mk('button', 'btn btn-accent', m.imageMeta.outputKind === 'gif' ? '↻ Retry GIF' : '↻ Retry Image');
+            retryBtn.type = 'button';
+            retryBtn.onclick = () => {
+              const meta = m.imageMeta!;
+              void executeImageMsg(
+                m,
+                m.queryForDepth || meta.prompt,
+                {
+                  outputKind: meta.outputKind,
+                  gifTier: meta.gifTier,
+                  gifBigRes: meta.gifBigRes,
+                  gifPreset: meta.gifPreset,
+                  gifDurationSec: meta.gifDurationSec,
+                  mode: meta.mode,
+                  resolution: meta.resolution,
+                  aspectRatio: meta.aspectRatio,
+                  width: meta.width,
+                  height: meta.height,
+                  nativeSize: meta.nativeSize,
+                },
+                null
+              );
+            };
+            const optBtn = mk('button', 'btn', 'Change Options');
+            optBtn.type = 'button';
+            optBtn.onclick = () => openImageRerunChooser(m);
+            retryRow.append(retryBtn, optBtn);
+            d.appendChild(retryRow);
+          }
+          if (m.engineLabel) d.appendChild(mk('div', 'ddg-engine-tag', m.engineLabel));
+          if (!m.interim && m.queryForDepth && !m.imageMeta) {
+            d.appendChild(
+              ddgBuildRecheckBar(m.depthKey || settings.aiDepth, (nextD) => {
+                settings.aiDepth = nextD;
+                osHooks.applySettings?.();
+                syncAllInlineLevelBars();
+                if (nextD === 'ultra' && !m.coderTier) {
+                  startUltraChatTurn(m.queryForDepth!, getSavedUltraDepth(), m);
+                } else {
+                  void executeMsg(m, m.queryForDepth!, nextD, m.coderTier);
+                }
+              })
+            );
+          }
+          if (m.sources?.length) {
+            const sRow = mk('div', 'ddg-cite-row');
+            ddgAppendSources(sRow, m.sources);
+            d.appendChild(sRow);
+          }
         }
       }
       log.appendChild(d);
     });
   };
 
-  async function executeMsg(msgObj: ChatMessage, q: string, depthKey: string, coderTier?: CoderTierId, baseCode?: string): Promise<void> {
+  async function executeAudioMsg(
+    msgObj: ChatMessage,
+    q: string,
+    sel: AudioStudioSelection
+  ): Promise<void> {
+    if (!t) return;
+    const msgIdx = t.aiThread.indexOf(msgObj);
+    if (msgIdx < 0) return;
+    const audCfg = AUDIO_TIER_CONFIG[sel.audioTier];
+    Object.assign(msgObj, {
+      pending: true,
+      interim: false,
+      isError: false,
+      audioMeta: undefined,
+      progress: `Composing ${audCfg.label} (${audCfg.qualityLabel})…`,
+      queryForDepth: q,
+    });
+    draw();
+    try {
+      const meta = await runAudioStudioGeneration(q, sel, {
+        onProgress: (stage, pct) => {
+          msgObj.progress = `${stage} (${pct}%)`;
+          if (msgObj._progEl) msgObj._progEl.textContent = msgObj.progress;
+        },
+      });
+      Object.assign(msgObj, {
+        pending: false,
+        interim: false,
+        isError: false,
+        text: `Composed audio **${meta.title}** (${meta.qualityLabel}, ${formatAudioDuration(meta.durationSec)})`,
+        engineLabel: `DDG Audio 27 · ${audCfg.label} (${meta.qualityLabel})`,
+        queryForDepth: q,
+        audioMeta: meta,
+      });
+      saveDDGSession();
+      ddgRenderChrome();
+      draw();
+    } catch (e: unknown) {
+      Object.assign(msgObj, {
+        pending: false,
+        isError: true,
+        audioMeta: undefined,
+        text: `Audio generation failed: ${e instanceof Error ? e.message : 'Error'}`,
+        queryForDepth: q,
+      });
+      saveDDGSession();
+      draw();
+    }
+  }
+
+  async function executeVideoMsg(
+    msgObj: ChatMessage,
+    q: string,
+    sel: VideoStudioSelection
+  ): Promise<void> {
+    if (!t) return;
+    const msgIdx = t.aiThread.indexOf(msgObj);
+    if (msgIdx < 0) return;
+    activeLounges.get(msgObj)?.destroy();
+    activeLounges.delete(msgObj);
+
+    const vidCfg = VIDEO_TIER_CONFIG[sel.videoTier];
+    const vidLabelText =
+      sel.videoTier === 'big'
+        ? `${vidCfg.label} (${(sel.videoBigRes || '4k').toUpperCase()})`
+        : vidCfg.label;
+    const lounge = createBuildLounge({
+      tierId: sel.videoTier === 'big' ? 'openworld' : sel.videoTier === 'hd' ? 'deep' : 'quick',
+      customConfig: {
+        badge: vidCfg.badge,
+        label: vidLabelText,
+        usesArcadeLounge: vidCfg.usesArcadeLounge,
+        autoOpenArcade: vidCfg.autoOpenArcade,
+        readyLabel: vidCfg.readyLabel,
+      },
+    });
+    const researchPanel = createVideoResearchPanel({ compact: false });
+    const skipResearchCtrl = new AbortController();
+    researchPanel.setSkipHandler(() => skipResearchCtrl.abort());
+    const loungeTrack = lounge.element.querySelector('.lounge-track');
+    if (loungeTrack && loungeTrack.parentElement) {
+      loungeTrack.after(researchPanel.element);
+    } else {
+      lounge.element.appendChild(researchPanel.element);
+    }
+    activeLounges.set(msgObj, lounge);
+
+    Object.assign(msgObj, {
+      pending: true,
+      interim: false,
+      isError: false,
+      videoMeta: undefined,
+      progress: `Starting ${vidLabelText}…`,
+      queryForDepth: q,
+    });
+    draw();
+
+    try {
+      const res = await runVideoStudioGeneration(q, sel, {
+        onPercent: (pct, st) => lounge.setProgress(pct, st),
+        onResearchEvent: (evt) => researchPanel.update(evt),
+        onResearchComplete: (meta) => researchPanel.markDone(meta),
+        skipResearchSignal: skipResearchCtrl.signal,
+        targetResearchPages: 100,
+      });
+      const finalize = () => {
+        activeLounges.get(msgObj)?.destroy();
+        activeLounges.delete(msgObj);
+        Object.assign(msgObj, {
+          pending: false,
+          interim: false,
+          isError: false,
+          text: `Directed video **${res.meta.title}** (${res.meta.resLabel}, ${res.meta.durationSec}s)`,
+          engineLabel: res.engineLabel,
+          queryForDepth: q,
+          videoMeta: res.meta,
+        });
+        saveDDGSession();
+        ddgRenderChrome();
+        draw();
+      };
+      if (lounge.hasUserInteracted()) {
+        lounge.markReady(finalize);
+        return;
+      }
+      finalize();
+    } catch (e: unknown) {
+      activeLounges.get(msgObj)?.destroy();
+      activeLounges.delete(msgObj);
+      Object.assign(msgObj, {
+        pending: false,
+        interim: false,
+        isError: true,
+        videoMeta: undefined,
+        text: `### Video Generation Failed\n${e instanceof Error ? e.message : 'Unable to reach video studio.'}`,
+        queryForDepth: q,
+      });
+      saveDDGSession();
+      ddgRenderChrome();
+      draw();
+    }
+  }
+
+  async function executeImageMsg(
+    msgObj: ChatMessage,
+    q: string,
+    sel: ImageStudioSelection,
+    refImg: ImageReferencePayload | null
+  ): Promise<void> {
+    if (!t) return;
+    const msgIdx = t.aiThread.indexOf(msgObj);
+    if (msgIdx < 0) return;
+    activeLounges.get(msgObj)?.destroy();
+    activeLounges.delete(msgObj);
+
+    const tierCfg = IMAGE_TIER_CONFIG[sel.mode];
+    const isGif = sel.outputKind === 'gif';
+    const gifCfg = GIF_TIER_CONFIG[sel.gifTier || 'fast'];
+    const gifLabelText =
+      isGif && sel.gifTier === 'big'
+        ? `${gifCfg.label} (${(sel.gifBigRes || '4k').toUpperCase()})`
+        : gifCfg.label;
+    const lounge = createBuildLounge({
+      tierId: isGif && sel.gifTier === 'big' ? 'openworld' : isGif && sel.gifTier === 'hd' ? 'deep' : 'quick',
+      customConfig: isGif
+        ? {
+            badge: gifCfg.badge,
+            label: gifLabelText,
+            usesArcadeLounge: gifCfg.usesArcadeLounge,
+            autoOpenArcade: gifCfg.autoOpenArcade,
+            readyLabel: gifCfg.readyLabel,
+          }
+        : {
+            badge: tierCfg.badge,
+            label: tierCfg.label,
+            usesArcadeLounge: tierCfg.usesArcadeLounge,
+            autoOpenArcade: tierCfg.autoOpenArcade,
+            readyLabel: tierCfg.id === 'compare' ? '2 variations ready!' : tierCfg.id === 'ultra' ? 'Masterpiece ready!' : 'Draft ready!',
+          },
+    });
+    activeLounges.set(msgObj, lounge);
+
+    Object.assign(msgObj, {
+      pending: true,
+      interim: false,
+      isError: false,
+      images: undefined,
+      imageTier: sel.mode,
+      imageMeta: {
+        outputKind: sel.outputKind,
+        gifTier: sel.gifTier,
+        gifBigRes: sel.gifBigRes,
+        gifPreset: sel.gifPreset,
+        gifDurationSec: sel.gifDurationSec,
+        mode: sel.mode,
+        resolution: sel.resolution,
+        aspectRatio: sel.aspectRatio,
+        width: sel.width,
+        height: sel.height,
+        nativeSize: sel.nativeSize,
+        prompt: q,
+        modelUsed: isGif ? `DDG Image 27 · ${gifLabelText}` : 'DDG Image 27',
+        elapsedMs: 0,
+      },
+      progress: isGif ? `Starting ${gifLabelText}…` : `Starting ${tierCfg.label}…`,
+      queryForDepth: q,
+    });
+    draw();
+
+    try {
+      const res = await runImageStudioGeneration(q, sel, {
+        referenceImage: refImg,
+        onPercent: (pct, st) => lounge.setProgress(pct, st),
+      });
+      const finalize = () => {
+        activeLounges.get(msgObj)?.destroy();
+        activeLounges.delete(msgObj);
+        Object.assign(msgObj, {
+          pending: false,
+          interim: false,
+          isError: false,
+          text: `Generated ${isGif ? 'GIF ' : ''}**${res.meta.width} × ${res.meta.height}** (${res.meta.aspectRatio})`,
+          engineLabel: res.engineLabel,
+          queryForDepth: q,
+          imageTier: sel.mode,
+          images: res.images,
+          imageMeta: res.meta,
+          selectedImageIdx: res.images.length > 1 ? 0 : undefined,
+        });
+        saveDDGSession();
+        ddgRenderChrome();
+        draw();
+      };
+      if (lounge.hasUserInteracted()) {
+        lounge.markReady(finalize);
+        return;
+      }
+      finalize();
+    } catch (e: unknown) {
+      activeLounges.get(msgObj)?.destroy();
+      activeLounges.delete(msgObj);
+      Object.assign(msgObj, {
+        pending: false,
+        interim: false,
+        isError: true,
+        images: undefined,
+        text: `### Image Generation Failed\n${e instanceof Error ? e.message : 'Unable to reach image studio.'}`,
+        queryForDepth: q,
+      });
+      saveDDGSession();
+      ddgRenderChrome();
+      draw();
+    }
+  }
+
+  async function executeMsg(
+    msgObj: ChatMessage,
+    q: string,
+    depthKey: string,
+    coderTier?: CoderTierId,
+    baseCode?: string,
+    engineXTier?: EngineXTierId
+  ): Promise<void> {
     if (!t) return;
     const chosen = normalizeDepthKey(depthKey);
     const msgIdx = t.aiThread.indexOf(msgObj);
     const historySnap = t.aiThread.filter((m, idx) => m !== msgObj && !m.pending && (msgIdx < 0 || idx < msgIdx - 1));
     activeLounges.get(msgObj)?.destroy();
     activeLounges.delete(msgObj);
-    const useLounge = Boolean(coderTier && CODER_TIER_CONFIG[coderTier].usesArcadeLounge);
+    activeWaitPanels.get(msgObj)?.destroy();
+    activeWaitPanels.delete(msgObj);
+    const useLounge = Boolean(engineXTier || (coderTier && CODER_TIER_CONFIG[coderTier].usesArcadeLounge));
     let lounge: BuildLoungeController | null = null;
-    if (useLounge && coderTier) {
+    let waitPanel: ResponseWaitPanelController | null = null;
+    const initProgress = engineXTier
+      ? `Starting ${ENGINE_X_TIER_CONFIG[engineXTier].badge}…`
+      : coderTier
+      ? `Starting ${CODER_TIER_CONFIG[coderTier].badge}…`
+      : `Starting ${AI_DEPTH_CONFIG[chosen].label}…`;
+    if (useLounge && engineXTier) {
+      const exCfg = ENGINE_X_TIER_CONFIG[engineXTier];
+      lounge = createBuildLounge({
+        tierId: engineXTier === 'slice' ? 'deep' : 'openworld',
+        customConfig: {
+          badge: exCfg.badge,
+          label: exCfg.label,
+          usesArcadeLounge: exCfg.usesArcadeLounge,
+          autoOpenArcade: exCfg.autoOpenArcade,
+          readyLabel: exCfg.readyLabel,
+        },
+      });
+      activeLounges.set(msgObj, lounge);
+    } else if (useLounge && coderTier) {
       lounge = createBuildLounge({ tierId: coderTier });
       activeLounges.set(msgObj, lounge);
+    } else {
+      waitPanel = createResponseWaitPanel({ initialStage: initProgress });
+      activeWaitPanels.set(msgObj, waitPanel);
     }
     Object.assign(msgObj, {
       pending: true,
       interim: false,
-      progress: coderTier ? `Starting ${CODER_TIER_CONFIG[coderTier].badge}…` : `Starting ${AI_DEPTH_CONFIG[chosen].label}…`,
+      progress: initProgress,
       warnUnchecked: false,
       depthKey: chosen,
       coderTier,
+      engineXTier,
     });
     draw();
     try {
@@ -1334,17 +4247,19 @@ export function ddgRenderAIChat(vp: HTMLElement, initialQ = ''): void {
         topic: t.aiLastTopic,
         depth: chosen,
         coderTier,
+        engineXTier,
         baseCode,
         convMemory: t.aiMemory,
         onProgress: (txt) => {
           msgObj.progress = txt;
           if (msgObj._progEl) msgObj._progEl.textContent = txt;
+          waitPanel?.setStage(txt);
         },
         onPercent: (pct, st) => {
           lounge?.setProgress(pct, st);
         },
         onInstant: (fastRes) => {
-          if (useLounge) return;
+          if (useLounge || waitPanel?.hasUserInteracted()) return;
           Object.assign(msgObj, {
             pending: false,
             interim: true,
@@ -1362,6 +4277,8 @@ export function ddgRenderAIChat(vp: HTMLElement, initialQ = ''): void {
       const finalize = () => {
         activeLounges.get(msgObj)?.destroy();
         activeLounges.delete(msgObj);
+        activeWaitPanels.get(msgObj)?.destroy();
+        activeWaitPanels.delete(msgObj);
         t.aiLastTopic = res.topic || t.aiLastTopic;
         Object.assign(msgObj, {
           pending: false,
@@ -1384,10 +4301,16 @@ export function ddgRenderAIChat(vp: HTMLElement, initialQ = ''): void {
         lounge.markReady(finalize);
         return;
       }
+      if (waitPanel && waitPanel.hasUserInteracted()) {
+        waitPanel.markReady(finalize);
+        return;
+      }
       finalize();
     } catch (e: unknown) {
       activeLounges.get(msgObj)?.destroy();
       activeLounges.delete(msgObj);
+      activeWaitPanels.get(msgObj)?.destroy();
+      activeWaitPanels.delete(msgObj);
       Object.assign(msgObj, {
         pending: false,
         interim: false,
@@ -1403,13 +4326,19 @@ export function ddgRenderAIChat(vp: HTMLElement, initialQ = ''): void {
     }
   }
 
+  renderRefStrip();
   syncModelUI();
   draw();
   document.getElementById('ddg-chat-clear')!.onclick = () => {
     pendingTierCancel?.();
     pendingTierCancel = null;
+    pendingImageRef = null;
+    renderRefStrip();
+    syncModelUI();
     activeLounges.forEach((l) => l.destroy());
     activeLounges.clear();
+    activeWaitPanels.forEach((w) => w.destroy());
+    activeWaitPanels.clear();
     t.aiThread = [];
     t.aiLastTopic = '';
     t.aiResearchCorpus = null;
@@ -1438,11 +4367,104 @@ export function ddgRenderAIChat(vp: HTMLElement, initialQ = ''): void {
     const detail = (ev as CustomEvent<{ prompt?: string; code?: string }>).detail;
     if (!detail?.prompt) return;
     if (detail.code && t) {
-      t.aiMemory.lastCode = detail.code.slice(0, 24000);
+      t.aiMemory.lastCode = detail.code.slice(0, MAX_STORED_CODE_CHARS);
       t.aiMemory.lastCodeLang = 'html';
     }
     send(detail.prompt, detail.code);
   });
+
+  const startUltraChatTurn = (queryText: string, depth: UltraDepthId, existingMsg?: ChatMessage) => {
+    if (!t) return;
+    const meta = createEmptyUltraMeta(queryText, depth);
+    const msg: ChatMessage = existingMsg || {
+      role: 'model',
+      text: '',
+      queryForDepth: queryText,
+      engineLabel: `2.4 Ultra · ${depth === 'fast' ? 'Fast' : depth === 'deep' ? 'Deep' : 'Exhaustive'}`,
+      ultraMeta: meta,
+    };
+    if (existingMsg) {
+      activeUltraStreams.get(existingMsg)?.abort();
+      existingMsg.ultraMeta = meta;
+      existingMsg.engineLabel = `2.4 Ultra · ${depth === 'fast' ? 'Fast' : depth === 'deep' ? 'Deep' : 'Exhaustive'}`;
+      activeUltraControllers.delete(existingMsg);
+    } else {
+      t.aiThread.push(msg);
+    }
+    const ctrl = renderUltraWorkspace({
+      meta,
+      inChat: true,
+      onOpenUrl: (url) => ddgNav(url),
+      onRerunDepth: (nextD) => {
+        setSavedUltraDepth(nextD);
+        startUltraChatTurn(queryText, nextD, msg);
+      },
+    });
+    activeUltraControllers.set(msg, ctrl);
+    saveDDGSession();
+    draw();
+    ctrl.root.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    const handle = runUltraSearchStream({
+      query: queryText,
+      depth,
+      meta,
+      onUpdate: (phase) => {
+        const cur = activeUltraControllers.get(msg);
+        cur?.update(phase);
+        if (phase === 'done' || phase === 'error') {
+          msg.text = meta.reportText;
+          saveDDGSession();
+        }
+      },
+    });
+    activeUltraStreams.set(msg, handle);
+    ctrl.setHandle(handle);
+  };
+
+  const startGifUltraTurn = (promptText: string, existingMsg?: ChatMessage) => {
+    if (!t) return;
+    const prefs = getGifUltraPrefs();
+    const rawRefUrl = pendingImageRef?.dataUrl || '';
+    const refB64 = rawRefUrl.includes(',') ? rawRefUrl.split(',')[1] : '';
+    const refPayload = refB64 ? { data: refB64, mimeType: pendingImageRef!.mimeType } : null;
+    if (pendingImageRef) {
+      pendingImageRef = null;
+      renderRefStrip();
+    }
+    const meta = createInitialGifUltraMeta(promptText, prefs, Boolean(refPayload));
+    const msg: ChatMessage = existingMsg || {
+      role: 'model',
+      text: '',
+      queryForDepth: promptText,
+      engineLabel: `GIF Ultra 1080p · ${meta.format} (${meta.width}×${meta.height}) · ${meta.fps} fps`,
+      gifUltraMeta: meta,
+    };
+    if (existingMsg) {
+      activeGifUltraAborts.get(existingMsg)?.abort();
+      if (existingMsg.gifUltraMeta) cancelGifUltraJob(existingMsg.gifUltraMeta);
+      existingMsg.gifUltraMeta = meta;
+      existingMsg.engineLabel = `GIF Ultra 1080p · ${meta.format} (${meta.width}×${meta.height}) · ${meta.fps} fps`;
+    } else {
+      t.aiThread.push(msg);
+    }
+    const abortCtrl = new AbortController();
+    activeGifUltraAborts.set(msg, abortCtrl);
+    saveDDGSession();
+    draw();
+    let lastDrawAt = 0;
+    void runGifUltraPipeline(meta, refPayload, abortCtrl.signal, () => {
+      const now = performance.now();
+      const terminal = meta.status === 'ready' || meta.status === 'error' || meta.status === 'cancelled';
+      if (terminal || now - lastDrawAt > 180) {
+        lastDrawAt = now;
+        if (terminal) {
+          activeGifUltraAborts.delete(msg);
+          saveDDGSession();
+        }
+        draw();
+      }
+    });
+  };
 
   function send(msg: string, baseCode?: string): void {
     if (!t) return;
@@ -1454,7 +4476,197 @@ export function ddgRenderAIChat(vp: HTMLElement, initialQ = ''): void {
     const userMsg: ChatMessage = { role: 'user', text: q };
     t.aiThread.push(userMsg);
 
-    if (shouldPromptCoderTier(q, Boolean(baseCode || t.aiMemory?.lastCode))) {
+    if (
+      !baseCode &&
+      !pendingImageRef &&
+      (isUltraModelSelected() ||
+        (settings.aiDepth === 'ultra' &&
+          !isGifUltraModelSelected() &&
+          !isCodingModelSelected() &&
+          !isEngineXModelSelected() &&
+          !isImageModelSelected() &&
+          !isVideoModelSelected() &&
+          !isAudioModelSelected()))
+    ) {
+      startUltraChatTurn(q, getSavedUltraDepth());
+      return;
+    }
+
+    if (!baseCode && isGifUltraModelSelected()) {
+      startGifUltraTurn(q);
+      return;
+    }
+
+    const wantAudio =
+      !baseCode &&
+      !pendingImageRef &&
+      (isAudioModelSelected() ||
+        (!isCodingModelSelected() && !isEngineXModelSelected() && !isImageModelSelected() && !isVideoModelSelected() && shouldPromptAudioStudio(q)));
+
+    if (wantAudio) {
+      draw();
+      const chooserTurn = mk('div', 'ddg-ai-turn ddg-ai-body');
+      log.appendChild(chooserTurn);
+      const cancelChooser = () => {
+        pendingTierCancel = null;
+        chooserTurn.remove();
+        const idx = t.aiThread.indexOf(userMsg);
+        if (idx >= 0) t.aiThread.splice(idx, 1);
+        saveDDGSession();
+        draw();
+      };
+      pendingTierCancel = cancelChooser;
+      mountAudioStudioPrompt({
+        container: chooserTurn,
+        query: q,
+        onChoose: (sel) => {
+          pendingTierCancel = null;
+          chooserTurn.remove();
+          const pendingMsg: ChatMessage = {
+            role: 'model',
+            text: '',
+            queryForDepth: q,
+            pending: true,
+          };
+          t.aiThread.push(pendingMsg);
+          saveDDGSession();
+          void executeAudioMsg(pendingMsg, q, sel);
+        },
+        onCancel: cancelChooser,
+      });
+      chooserTurn.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      return;
+    }
+
+    const wantVideo =
+      !baseCode &&
+      !pendingImageRef &&
+      (isVideoModelSelected() ||
+        (!isCodingModelSelected() && !isEngineXModelSelected() && !isImageModelSelected() && !isAudioModelSelected() && shouldPromptVideoStudio(q)));
+
+    if (wantVideo) {
+      draw();
+      const chooserTurn = mk('div', 'ddg-ai-turn ddg-ai-body');
+      log.appendChild(chooserTurn);
+      const cancelChooser = () => {
+        pendingTierCancel = null;
+        chooserTurn.remove();
+        const idx = t.aiThread.indexOf(userMsg);
+        if (idx >= 0) t.aiThread.splice(idx, 1);
+        saveDDGSession();
+        draw();
+      };
+      pendingTierCancel = cancelChooser;
+      mountVideoStudioPrompt({
+        host: chooserTurn,
+        query: q,
+        compact: false,
+        onPick: (sel) => {
+          pendingTierCancel = null;
+          chooserTurn.remove();
+          const pendingMsg: ChatMessage = {
+            role: 'model',
+            text: '',
+            queryForDepth: q,
+            pending: true,
+          };
+          t.aiThread.push(pendingMsg);
+          saveDDGSession();
+          void executeVideoMsg(pendingMsg, q, sel);
+        },
+        onCancel: cancelChooser,
+      });
+      chooserTurn.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      return;
+    }
+
+    const wantImage =
+      !baseCode &&
+      (Boolean(pendingImageRef) ||
+        isImageModelSelected() ||
+        (!isCodingModelSelected() && !isEngineXModelSelected() && !isVideoModelSelected() && !isAudioModelSelected() && shouldPromptImageStudio(q, false)));
+
+    if (wantImage) {
+      draw();
+      const chooserTurn = mk('div', 'ddg-ai-turn ddg-ai-body');
+      log.appendChild(chooserTurn);
+      const cancelChooser = () => {
+        pendingTierCancel = null;
+        chooserTurn.remove();
+        const idx = t.aiThread.indexOf(userMsg);
+        if (idx >= 0) t.aiThread.splice(idx, 1);
+        saveDDGSession();
+        draw();
+      };
+      pendingTierCancel = cancelChooser;
+      mountImageStudioPrompt({
+        host: chooserTurn,
+        query: q,
+        compact: false,
+        hasReferenceImage: Boolean(pendingImageRef),
+        onPick: (sel) => {
+          pendingTierCancel = null;
+          chooserTurn.remove();
+          const refSnap = pendingImageRef;
+          pendingImageRef = null;
+          renderRefStrip();
+          syncModelUI();
+          const pendingMsg: ChatMessage = {
+            role: 'model',
+            text: '',
+            queryForDepth: q,
+            pending: true,
+            imageTier: sel.mode,
+          };
+          t.aiThread.push(pendingMsg);
+          saveDDGSession();
+          void executeImageMsg(pendingMsg, q, sel, refSnap);
+        },
+        onCancel: cancelChooser,
+      });
+      chooserTurn.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      return;
+    }
+
+    if (shouldPromptEngineXTier(q)) {
+      draw();
+      const chooserTurn = mk('div', 'ddg-ai-turn ddg-ai-body');
+      log.appendChild(chooserTurn);
+      const cancelChooser = () => {
+        pendingTierCancel = null;
+        chooserTurn.remove();
+        const idx = t.aiThread.indexOf(userMsg);
+        if (idx >= 0) t.aiThread.splice(idx, 1);
+        saveDDGSession();
+        draw();
+      };
+      pendingTierCancel = cancelChooser;
+      mountEngineXTierPrompt({
+        host: chooserTurn,
+        query: q,
+        compact: false,
+        onPick: (exTier) => {
+          pendingTierCancel = null;
+          chooserTurn.remove();
+          const pendingMsg: ChatMessage = {
+            role: 'model',
+            text: '',
+            queryForDepth: q,
+            pending: true,
+            depthKey: settings.aiDepth,
+            engineXTier: exTier,
+          };
+          t.aiThread.push(pendingMsg);
+          saveDDGSession();
+          void executeMsg(pendingMsg, q, settings.aiDepth, undefined, baseCode, exTier);
+        },
+        onCancel: cancelChooser,
+      });
+      chooserTurn.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      return;
+    }
+
+    if (baseCode || shouldPromptCoderTier(q, Boolean(t.aiMemory?.lastCode))) {
       draw();
       const chooserTurn = mk('div', 'ddg-ai-turn ddg-ai-body');
       log.appendChild(chooserTurn);
@@ -1510,14 +4722,33 @@ export function ddgRenderAIChat(vp: HTMLElement, initialQ = ''): void {
   }
 }
 
-export function ddgLightbox(url: string, title: string): void {
+export function ddgLightbox(url: string, title: string, sourceUrl?: string): void {
   const lb = mk('div', 'ddg-lightbox');
   lb.onclick = () => lb.remove();
   const im = mk('img');
   im.src = url;
-  const cap = mk('div', '', title + '  (click anywhere to close)');
-  cap.style.color = '#fff';
-  lb.append(im, cap);
+  im.alt = title;
+  im.referrerPolicy = 'no-referrer';
+  im.onerror = () => {
+    im.src = makeFallbackSvgData(title, '#0f172a', '#38bdf8');
+  };
+  const cap = mk('div', '', title + '  (click outside to close)');
+  cap.style.cssText = 'color:#fff;font-size:13px;font-weight:700;text-align:center;';
+  const acts = mk('div');
+  acts.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;justify-content:center;';
+  acts.onclick = (e) => e.stopPropagation();
+  if (sourceUrl) {
+    const visitB = mk('button', 'btn btn-accent', '🌐 Open Source Page in Tab');
+    visitB.onclick = () => {
+      lb.remove();
+      ddgNav(sourceUrl);
+    };
+    acts.appendChild(visitB);
+  }
+  const closeB = mk('button', 'btn', '✕ Close');
+  closeB.onclick = () => lb.remove();
+  acts.appendChild(closeB);
+  lb.append(im, cap, acts);
   document.body.appendChild(lb);
 }
 
@@ -1525,16 +4756,35 @@ export async function ddgOpenReader(url: string): Promise<void> {
   const vp = document.getElementById('ddg-vp');
   if (!vp) return;
   vp.innerHTML = `<div class="reader-shell"><div class="reader-article"><div class="skel"></div><div class="skel"></div></div></div>`;
+  const fb = getIndexedPageFallback(url);
   try {
-    const txt = await (await fetch(`https://r.jina.ai/${url}`)).text();
+    const resp = (await (await fetch(`/api/browser/fetch?url=${encodeURIComponent(url)}`)).json()) as ProxiedSiteResponse;
+    const txt =
+      resp?.readerText ||
+      (fb ? `# ${fb.title}\n\n${fb.summary}\n\n${fb.sections.map((s) => `## ${s.heading}\n\n${s.body}`).join('\n\n')}` : '');
     const sh = mk('div', 'reader-shell');
+    const topAct = mk('div');
+    topAct.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;';
+    const liveB = mk('button', 'btn btn-accent', '🌐 Switch to Live Site View');
+    liveB.style.cssText = 'padding:4px 10px;font-size:11.5px;';
+    liveB.onclick = () => ddgNav(url);
+    topAct.append(mk('span', 'ddg-res-domain', aicHostOf(url) || url), liveB);
     const art = mk('div', 'reader-article');
-    art.appendChild(renderSafeMarkdown(txt.slice(0, 6000)));
-    sh.appendChild(art);
+    art.appendChild(renderSafeMarkdown(txt.slice(0, 10000) || `Could not extract text for ${url}.`));
+    sh.append(topAct, art);
     vp.innerHTML = '';
     vp.appendChild(sh);
   } catch {
-    vp.innerHTML = `<div class="ddg-home"><div class="ddg-res-card">Could not extract reader view for ${esc(url)}.</div></div>`;
+    if (fb) {
+      const sh = mk('div', 'reader-shell');
+      const art = mk('div', 'reader-article');
+      art.appendChild(renderSafeMarkdown(`# ${fb.title}\n\n${fb.summary}\n\n${fb.sections.map((s) => `## ${s.heading}\n\n${s.body}`).join('\n\n')}`));
+      sh.appendChild(art);
+      vp.innerHTML = '';
+      vp.appendChild(sh);
+    } else {
+      vp.innerHTML = `<div class="ddg-home"><div class="ddg-res-card">Could not extract reader view for ${esc(url)}.</div></div>`;
+    }
   }
 }
 
@@ -1563,11 +4813,13 @@ export function ddgSaveSettings(): void {
   const depthSel = document.getElementById('ddg-depth-sel') as HTMLSelectElement | null;
   const styleSel = document.getElementById('ddg-style-sel') as HTMLSelectElement | null;
   const grdChk = document.getElementById('ddg-grd-chk') as HTMLInputElement | null;
+  const deepChk = document.getElementById('ddg-deepthink-chk') as HTMLInputElement | null;
   if (modelSel) settings.aiModel = modelSel.value;
   if (modeSel) settings.aiMode = (modeSel.value as 'auto' | 'web' | 'gemini') || 'auto';
   if (depthSel) settings.aiDepth = normalizeDepthKey(depthSel.value);
   if (styleSel) settings.aiStyle = styleSel.value;
   if (grdChk) settings.aiGrounding = grdChk.checked;
+  if (deepChk) settings.aiDeepThink = deepChk.checked;
   osHooks.applySettings?.();
   ddgRenderChrome();
   toast('Saved', 'AI settings saved for this session', '⚙️');
@@ -1591,9 +4843,14 @@ export function ddgRenderSettings(vp: HTMLElement): void {
         <div><div style="font-weight:700;margin-bottom:4px;font-size:12px;">Default Check Depth</div><select class="input-glass" id="ddg-depth-sel" style="width:100%;">
           ${AI_DEPTH_OPTIONS.map(([v, l]) => `<option value="${esc(v)}" ${curDepth === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}
         </select><div class="ddg-astro-note" style="margin-top:5px;"><b>🚀 2.1 Astro:</b> Sweeps 7 live public web, academic, book &amp; code indexes (~1M+ indexed coverage) with a 10s soft target and never aborts.</div></div>
-        <div><div style="font-weight:700;margin-bottom:4px;font-size:12px;">Model</div><select class="input-glass" id="ddg-model-sel" style="width:100%;">
-          ${AI_MODEL_OPTIONS.map(([v, l]) => `<option value="${esc(v)}" ${curModel === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}
-        </select></div>
+        <div><div style="font-weight:700;margin-bottom:4px;font-size:12px;">Model</div><div style="display:flex;gap:6px;align-items:center;"><select class="input-glass" id="ddg-model-sel" style="flex:1;min-width:0;">
+          ${MODEL_CATEGORY_TABS.map(
+            (cat) =>
+              `<optgroup label="${esc(cat.label)}">${getModelsByCategory(cat.id)
+                .map((m) => `<option value="${esc(m.id)}" ${curModel === m.id ? 'selected' : ''}>${esc(`${m.icon} ${m.label}`)}</option>`)
+                .join('')}</optgroup>`
+          ).join('')}
+        </select><button type="button" class="btn" id="ddg-set-model-pop" style="white-space:nowrap;padding:5px 9px;font-size:11px;">Browse</button></div></div>
         <div><div style="font-weight:700;margin-bottom:4px;font-size:12px;">Answer Style</div><select class="input-glass" id="ddg-style-sel" style="width:100%;">
           <option value="concise" ${settings.aiStyle === 'concise' ? 'selected' : ''}>Concise</option>
           <option value="balanced" ${settings.aiStyle === 'balanced' ? 'selected' : ''}>Balanced</option>
@@ -1601,6 +4858,9 @@ export function ddgRenderSettings(vp: HTMLElement): void {
           <option value="simple" ${settings.aiStyle === 'simple' ? 'selected' : ''}>Simple (ELI5)</option>
         </select></div>
       </div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;">
+        <input type="checkbox" id="ddg-deepthink-chk" ${settings.aiDeepThink ? 'checked' : ''}> Enable 2-Pass Genius Verification &amp; High Thinking (Deep Think)
+      </label>
       <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;">
         <input type="checkbox" id="ddg-grd-chk" ${settings.aiGrounding ? 'checked' : ''}> Enable Google Search Grounding (Gemini mode)
       </label>
@@ -1614,6 +4874,20 @@ export function ddgRenderSettings(vp: HTMLElement): void {
   </div>`;
   vp.querySelector<HTMLButtonElement>('#ddg-set-save')!.onclick = ddgSaveSettings;
   vp.querySelector<HTMLButtonElement>('#ddg-set-test')!.onclick = () => void ddgTestAI();
+  const setPopBtn = vp.querySelector<HTMLButtonElement>('#ddg-set-model-pop');
+  if (setPopBtn) {
+    setPopBtn.onclick = () => {
+      openModelPickerPopover(setPopBtn, (modelId) => {
+        settings.aiModel = modelId;
+        const mSel = document.getElementById('ddg-model-sel') as HTMLSelectElement | null;
+        if (mSel) mSel.value = modelId;
+        osHooks.applySettings?.();
+        syncAllInlineLevelBars();
+        const entry = getModelEntry(modelId);
+        toast('AI Model', entry.label, entry.icon);
+      });
+    };
+  }
   vp.querySelector<HTMLButtonElement>('#ddg-set-cache')!.onclick = () => {
     blitzCacheClear();
     toast('Blitz Cache', 'Cleared cache', '⚡');
@@ -2116,7 +5390,92 @@ export function openMiniAIQuery(q: string): void {
   setTimeout(() => void maiRun(q), 40);
 }
 
+let _maiPendingImageRef: ImageReferencePayload | null = null;
+
+function maiRenderRefStrip(): void {
+  const slot = document.getElementById('mai-ref-slot');
+  if (!slot) return;
+  slot.innerHTML = '';
+  if (!_maiPendingImageRef) return;
+  const strip = mk('div', 'img-ref-strip compact');
+  const thumb = mk('img', 'img-ref-thumb');
+  thumb.src = _maiPendingImageRef.dataUrl;
+  thumb.alt = _maiPendingImageRef.label || 'Reference';
+  const txt = mk('span', 'img-ref-txt', `Editing: ${_maiPendingImageRef.label || 'Image'}`);
+  const clr = mk('button', 'btn', 'Clear');
+  clr.type = 'button';
+  clr.style.cssText = 'padding:1px 7px;font-size:10px;';
+  clr.onclick = () => {
+    _maiPendingImageRef = null;
+    maiRenderRefStrip();
+    maiSyncModelUI();
+  };
+  strip.append(thumb, txt, clr);
+  slot.appendChild(strip);
+}
+
+function maiSyncModelUI(): void {
+  const mBtn = document.getElementById('mai-model-btn');
+  const entry = getModelEntry(settings.aiModel);
+  if (mBtn) {
+    mBtn.textContent = `${entry.icon} ${entry.shortLabel} ▾`;
+    mBtn.classList.toggle('ultra', isUltraModelSelected());
+    mBtn.classList.toggle('gifultra', isGifUltraModelSelected());
+    mBtn.classList.toggle('coder', isCodingModelSelected());
+    mBtn.classList.toggle('enginex', isEngineXModelSelected());
+    mBtn.classList.toggle('imager', isImageModelSelected());
+    mBtn.classList.toggle('video', isVideoModelSelected());
+    mBtn.classList.toggle('audio', isAudioModelSelected());
+  }
+  const maiIn = document.getElementById('mai-in') as HTMLInputElement | null;
+  if (maiIn) {
+    maiIn.placeholder = _maiPendingImageRef
+      ? 'Describe edits to apply to this image…'
+      : isUltraModelSelected()
+      ? 'Search 60 databases with 2.4 Ultra…'
+      : isGifUltraModelSelected()
+      ? 'Describe a 1080p looping GIF (9:16 or 16:9)…'
+      : isEngineXModelSelected()
+      ? 'Describe a 3D world, AI & storyline for Engine X…'
+      : isCodingModelSelected()
+      ? 'Ask DDG Code 27 (e.g. HTML snake game)…'
+      : isImageModelSelected()
+      ? 'Describe an image or GIF for DDG Image 27…'
+      : isVideoModelSelected()
+      ? 'Describe a 5s–5m video for DDG Video 27…'
+      : isAudioModelSelected()
+      ? 'Describe 5s–2h audio for DDG Audio 27…'
+      : 'Ask anything (remembered until closed)…';
+  }
+  const chips = document.getElementById('mai-chips');
+  if (chips) {
+    chips.innerHTML = '';
+    const list = isUltraModelSelected()
+      ? ULTRA_STARTER_PROMPTS.slice(0, 4)
+      : isGifUltraModelSelected()
+      ? GIF_ULTRA_STARTER_PROMPTS.slice(0, 4)
+      : isAudioModelSelected()
+      ? AUDIO_STARTER_PROMPTS.slice(0, 4)
+      : isVideoModelSelected()
+      ? VIDEO_STARTER_PROMPTS.slice(0, 4)
+      : isImageModelSelected()
+      ? IMAGE_STARTER_PROMPTS.slice(0, 4)
+      : isEngineXModelSelected()
+      ? ENGINE_X_STARTER_PROMPTS.slice(0, 3)
+      : isCodingModelSelected()
+      ? CODING_STARTER_PROMPTS.slice(0, 4)
+      : ['Best video game', 'So which one?', 'Capital of France', 'Element 79', 'Time in Tokyo', '255 to binary', 'What do you remember?'];
+    list.forEach((c) => {
+      const b = mk('button', 'mai-chip', c);
+      b.onclick = () => void maiRun(c);
+      chips.appendChild(b);
+    });
+  }
+}
+
 export function mountMiniAI(body: HTMLElement): void {
+  const curEntry = getModelEntry(settings.aiModel);
+  const curModelLabel = `${curEntry.icon} ${curEntry.shortLabel} ▾`;
   body.innerHTML = `<div class="miniai-root">
     <div class="mai-header">
       <div style="display:flex;align-items:center;gap:7px;font-weight:700;font-size:13px;"><span>✨ Mini AI Turbo 2.0</span><span class="mai-lat-pill turbo" id="mai-lat">Ready</span></div>
@@ -2124,7 +5483,7 @@ export function mountMiniAI(body: HTMLElement): void {
         <button class="ddg-mem-pill" id="mai-mem-pill">🧠 0</button>
         <button class="btn" id="mai-new-btn" style="padding:2px 7px;font-size:10.5px;">New</button>
         <button class="btn" id="mai-bench-btn" style="padding:2px 7px;font-size:10.5px;">⚡ Bench</button>
-        <button class="btn" id="mai-model-btn" style="padding:2px 7px;font-size:10.5px;" title="Toggle DDG Code 27 coding model">${isCodingModelSelected() ? '🧑‍💻 Code 27' : '✨ Fast'}</button>
+        <button class="btn ddg-chat-model-sel${isUltraModelSelected() ? ' ultra' : isGifUltraModelSelected() ? ' gifultra' : isEngineXModelSelected() ? ' enginex' : isCodingModelSelected() ? ' coder' : isImageModelSelected() ? ' imager' : isVideoModelSelected() ? ' video' : isAudioModelSelected() ? ' audio' : ''}" id="mai-model-btn" style="padding:2px 7px;font-size:10.5px;" title="Select AI model (Chat, Coding, Images, Video, or Audio Models)">${esc(curModelLabel)}</button>
         <button class="btn" id="mai-depth-btn" style="padding:2px 7px;font-size:10.5px;">🔬 ${esc(ddgDepthLabel())}</button>
         <button class="btn" id="mai-set-btn" style="padding:2px 7px;font-size:10.5px;" title="AI Settings">⚙️</button>
         <button class="btn" id="mai-pill-btn" style="padding:2px 7px;font-size:10.5px;">Pill</button>
@@ -2132,6 +5491,7 @@ export function mountMiniAI(body: HTMLElement): void {
     </div>
     <div class="mai-search-area">
       <div id="mai-level-slot"></div>
+      <div id="mai-ref-slot"></div>
       <div style="display:flex;gap:6px;">
         <input class="input-glass" id="mai-in" style="flex:1;" placeholder="Ask anything (remembered until closed)…">
         <button class="btn btn-accent" id="mai-go-btn">Go</button>
@@ -2162,7 +5522,7 @@ export function mountMiniAI(body: HTMLElement): void {
       const detail = (ev as CustomEvent<{ prompt?: string; code?: string }>).detail;
       if (!detail?.prompt) return;
       if (detail.code) {
-        maiSession.memory.lastCode = detail.code.slice(0, 24000);
+        maiSession.memory.lastCode = detail.code.slice(0, MAX_STORED_CODE_CHARS);
         maiSession.memory.lastCodeLang = 'html';
       }
       void maiRun(detail.prompt, null, detail.code);
@@ -2181,16 +5541,6 @@ export function mountMiniAI(body: HTMLElement): void {
     mp.onclick = () =>
       toast('Mini AI Memory', `${maiSession.thread.length} msgs · topic: ${maiSession.memory?.activeTopic || 'none'}`, '🧠');
   }
-  const chips = document.getElementById('mai-chips');
-  if (chips) {
-    ['Best video game', 'So which one?', 'Capital of France', 'Element 79', 'Time in Tokyo', '255 to binary', 'What do you remember?'].forEach(
-      (c) => {
-        const b = mk('button', 'mai-chip', c);
-        b.onclick = () => void maiRun(c);
-        chips.appendChild(b);
-      }
-    );
-  }
   const dBtn = document.getElementById('mai-depth-btn');
   if (dBtn) {
     dBtn.onclick = () => {
@@ -2202,12 +5552,18 @@ export function mountMiniAI(body: HTMLElement): void {
   const mBtn = document.getElementById('mai-model-btn');
   if (mBtn) {
     mBtn.onclick = () => {
-      settings.aiModel = isCodingModelSelected() ? 'gemini-3.5-flash-lite' : CODING_MODEL_ID;
-      osHooks.applySettings?.();
-      mBtn.textContent = isCodingModelSelected() ? '🧑‍💻 Code 27' : '✨ Fast';
-      toast('Mini AI Model', ddgModelLabel(), isCodingModelSelected() ? '🧑‍💻' : '✨');
+      openModelPickerPopover(mBtn, (modelId) => {
+        settings.aiModel = modelId;
+        osHooks.applySettings?.();
+        syncAllInlineLevelBars();
+        maiSyncModelUI();
+        const entry = getModelEntry(modelId);
+        toast('Mini AI Model', entry.label, entry.icon);
+      });
     };
   }
+  maiRenderRefStrip();
+  maiSyncModelUI();
   maiRenderHistory();
   setTimeout(() => {
     if (!isTouchActive()) maiIn?.focus();
@@ -2222,13 +5578,383 @@ export function maiUpdateMemPill(): void {
 }
 
 const _maiActiveLounges = new Map<ChatMessage, BuildLoungeController>();
+const _maiActiveWaitPanels = new Map<ChatMessage, ResponseWaitPanelController>();
 
 export function maiResetChat(): void {
   _maiActiveLounges.forEach((l) => l.destroy());
   _maiActiveLounges.clear();
+  _maiActiveWaitPanels.forEach((w) => w.destroy());
+  _maiActiveWaitPanels.clear();
+  _maiPendingImageRef = null;
+  maiRenderRefStrip();
+  maiSyncModelUI();
   clearMiniAISession();
   maiRenderHistory();
   toast('Mini AI', 'Started a fresh conversation', '✨');
+}
+
+async function maiActivateEditRef(item: GeneratedImageItem): Promise<void> {
+  _maiPendingImageRef = await snapshotImageItemToPng(item);
+  if (!isImageModelSelected()) {
+    settings.aiModel = IMAGE_MODEL_ID;
+    osHooks.applySettings?.();
+    syncAllInlineLevelBars();
+  }
+  maiRenderRefStrip();
+  maiSyncModelUI();
+  document.getElementById('mai-in')?.focus();
+  toast('Edit Mode', 'Describe edits and press Go', '🎨');
+}
+
+async function maiExecuteImageSlot(
+  replySlot: ChatMessage,
+  q: string,
+  sel: ImageStudioSelection,
+  refImg: ImageReferencePayload | null
+): Promise<void> {
+  const lat = document.getElementById('mai-lat');
+  const tierCfg = IMAGE_TIER_CONFIG[sel.mode];
+  const isGif = sel.outputKind === 'gif';
+  const gifCfg = GIF_TIER_CONFIG[sel.gifTier || 'fast'];
+  const gifLabelText =
+    isGif && sel.gifTier === 'big'
+      ? `${gifCfg.label} (${(sel.gifBigRes || '4k').toUpperCase()})`
+      : gifCfg.label;
+  const t0 = performance.now();
+
+  _maiActiveLounges.get(replySlot)?.destroy();
+  _maiActiveLounges.delete(replySlot);
+
+  const lounge = createBuildLounge({
+    tierId: isGif && sel.gifTier === 'big' ? 'openworld' : isGif && sel.gifTier === 'hd' ? 'deep' : 'quick',
+    compact: true,
+    customConfig: isGif
+      ? {
+          badge: gifCfg.badge,
+          label: gifLabelText,
+          usesArcadeLounge: gifCfg.usesArcadeLounge,
+          autoOpenArcade: gifCfg.autoOpenArcade,
+          readyLabel: gifCfg.readyLabel,
+        }
+      : {
+          badge: tierCfg.badge,
+          label: tierCfg.label,
+          usesArcadeLounge: tierCfg.usesArcadeLounge,
+          autoOpenArcade: tierCfg.autoOpenArcade,
+          readyLabel: tierCfg.id === 'compare' ? '2 variations ready!' : tierCfg.id === 'ultra' ? 'Masterpiece ready!' : 'Draft ready!',
+        },
+  });
+  _maiActiveLounges.set(replySlot, lounge);
+
+  Object.assign(replySlot, {
+    pending: true,
+    isError: false,
+    images: undefined,
+    imageTier: sel.mode,
+    imageMeta: {
+      outputKind: sel.outputKind,
+      gifTier: sel.gifTier,
+      gifBigRes: sel.gifBigRes,
+      gifPreset: sel.gifPreset,
+      gifDurationSec: sel.gifDurationSec,
+      mode: sel.mode,
+      resolution: sel.resolution,
+      aspectRatio: sel.aspectRatio,
+      width: sel.width,
+      height: sel.height,
+      nativeSize: sel.nativeSize,
+      prompt: q,
+      modelUsed: isGif ? `DDG Image 27 · ${gifLabelText}` : 'DDG Image 27',
+      elapsedMs: 0,
+    },
+    progress: isGif ? `Starting ${gifLabelText}…` : `Starting ${tierCfg.label}…`,
+    queryForDepth: q,
+  });
+  maiRenderHistory();
+
+  try {
+    const res = await runImageStudioGeneration(q, sel, {
+      referenceImage: refImg,
+      onPercent: (pct, st) => lounge.setProgress(pct, st),
+    });
+    const finalize = () => {
+      _maiActiveLounges.get(replySlot)?.destroy();
+      _maiActiveLounges.delete(replySlot);
+      const ms = res.meta.elapsedMs || performance.now() - t0;
+      Object.assign(replySlot, {
+        pending: false,
+        isError: false,
+        text: `Generated ${isGif ? 'GIF ' : ''}**${res.meta.width} × ${res.meta.height}** (${res.meta.aspectRatio})`,
+        engineLabel: res.engineLabel,
+        images: res.images,
+        imageMeta: res.meta,
+        imageTier: sel.mode,
+        selectedImageIdx: res.images.length > 1 ? 0 : undefined,
+        queryForDepth: q,
+      });
+      if (lat) {
+        lat.textContent = `${(ms / 1000).toFixed(1)}s · ${isGif ? 'GIF' : 'Image'}`;
+        lat.classList.toggle('turbo', ms <= 4000);
+      }
+      maiStats.misses++;
+      saveMiniAISession();
+      maiRenderHistory();
+      maiUpdateSpeedLab(isGif ? `GIF ${gifCfg.resLabel}` : 'Image 27', ms, ms <= 4000);
+    };
+    if (lounge.hasUserInteracted()) {
+      lounge.markReady(finalize);
+      return;
+    }
+    finalize();
+  } catch (e: unknown) {
+    _maiActiveLounges.get(replySlot)?.destroy();
+    _maiActiveLounges.delete(replySlot);
+    Object.assign(replySlot, {
+      pending: false,
+      isError: true,
+      images: undefined,
+      text: `Image generation failed: ${e instanceof Error ? e.message : 'Network error'}`,
+      queryForDepth: q,
+    });
+    saveMiniAISession();
+    maiRenderHistory();
+  }
+}
+
+function maiOpenRerunChooser(msg: ChatMessage): void {
+  const b = document.getElementById('mai-body');
+  if (!b) return;
+  const prompt = msg.queryForDepth || msg.imageMeta?.prompt || 'Image';
+  const tierSlot = mk('div', 'mai-card ai ddg-ai-body');
+  b.appendChild(tierSlot);
+  mountImageStudioPrompt({
+    host: tierSlot,
+    query: prompt,
+    compact: true,
+    hasReferenceImage: Boolean(_maiPendingImageRef),
+    initialOutputKind: msg.imageMeta?.outputKind === 'gif' ? 'gif' : undefined,
+    initialGifTier: msg.imageMeta?.gifTier,
+    initialGifBigRes: msg.imageMeta?.gifBigRes,
+    initialGifDurationSec: msg.imageMeta?.gifDurationSec,
+    initialMode: msg.imageMeta?.mode,
+    initialResolution: msg.imageMeta?.resolution,
+    onPick: (sel) => {
+      tierSlot.remove();
+      const refSnap = _maiPendingImageRef;
+      _maiPendingImageRef = null;
+      maiRenderRefStrip();
+      maiSyncModelUI();
+      maiSession.thread.push({ role: 'user', text: prompt });
+      const slot: ChatMessage = { role: 'model', text: '', pending: true, queryForDepth: prompt, imageTier: sel.mode };
+      maiSession.thread.push(slot);
+      void maiExecuteImageSlot(slot, prompt, sel, refSnap);
+    },
+    onCancel: () => tierSlot.remove(),
+  });
+  b.scrollTop = b.scrollHeight;
+}
+
+async function maiExecuteVideoSlot(
+  replySlot: ChatMessage,
+  q: string,
+  sel: VideoStudioSelection
+): Promise<void> {
+  const lat = document.getElementById('mai-lat');
+  const vidCfg = VIDEO_TIER_CONFIG[sel.videoTier];
+  const vidLabelText =
+    sel.videoTier === 'big'
+      ? `${vidCfg.label} (${(sel.videoBigRes || '4k').toUpperCase()})`
+      : vidCfg.label;
+  const t0 = performance.now();
+
+  _maiActiveLounges.get(replySlot)?.destroy();
+  _maiActiveLounges.delete(replySlot);
+
+  const lounge = createBuildLounge({
+    tierId: sel.videoTier === 'big' ? 'openworld' : sel.videoTier === 'hd' ? 'deep' : 'quick',
+    compact: true,
+    customConfig: {
+      badge: vidCfg.badge,
+      label: vidLabelText,
+      usesArcadeLounge: vidCfg.usesArcadeLounge,
+      autoOpenArcade: vidCfg.autoOpenArcade,
+      readyLabel: vidCfg.readyLabel,
+    },
+  });
+  const researchPanel = createVideoResearchPanel({ compact: true });
+  const skipResearchCtrl = new AbortController();
+  researchPanel.setSkipHandler(() => skipResearchCtrl.abort());
+  const loungeTrack = lounge.element.querySelector('.lounge-track');
+  if (loungeTrack && loungeTrack.parentElement) {
+    loungeTrack.after(researchPanel.element);
+  } else {
+    lounge.element.appendChild(researchPanel.element);
+  }
+  _maiActiveLounges.set(replySlot, lounge);
+
+  Object.assign(replySlot, {
+    pending: true,
+    isError: false,
+    videoMeta: undefined,
+    progress: `Starting ${vidLabelText}…`,
+    queryForDepth: q,
+  });
+  maiRenderHistory();
+
+  try {
+    const res = await runVideoStudioGeneration(q, sel, {
+      onPercent: (pct, st) => lounge.setProgress(pct, st),
+      onResearchEvent: (evt) => researchPanel.update(evt),
+      onResearchComplete: (meta) => researchPanel.markDone(meta),
+      skipResearchSignal: skipResearchCtrl.signal,
+      targetResearchPages: 100,
+    });
+    const finalize = () => {
+      _maiActiveLounges.get(replySlot)?.destroy();
+      _maiActiveLounges.delete(replySlot);
+      const ms = res.meta.elapsedMs || performance.now() - t0;
+      Object.assign(replySlot, {
+        pending: false,
+        isError: false,
+        text: `Directed video **${res.meta.title}** (${res.meta.resLabel}, ${res.meta.durationSec}s)`,
+        engineLabel: res.engineLabel,
+        videoMeta: res.meta,
+        queryForDepth: q,
+      });
+      if (lat) {
+        lat.textContent = `${(ms / 1000).toFixed(1)}s · Video`;
+        lat.classList.toggle('turbo', ms <= 4000);
+      }
+      maiStats.misses++;
+      saveMiniAISession();
+      maiRenderHistory();
+      maiUpdateSpeedLab(`Video ${vidCfg.resLabel}`, ms, ms <= 4000);
+    };
+    if (lounge.hasUserInteracted()) {
+      lounge.markReady(finalize);
+      return;
+    }
+    finalize();
+  } catch (e: unknown) {
+    _maiActiveLounges.get(replySlot)?.destroy();
+    _maiActiveLounges.delete(replySlot);
+    Object.assign(replySlot, {
+      pending: false,
+      isError: true,
+      videoMeta: undefined,
+      text: `Video generation failed: ${e instanceof Error ? e.message : 'Network error'}`,
+      queryForDepth: q,
+    });
+    saveMiniAISession();
+    maiRenderHistory();
+  }
+}
+
+function maiOpenVideoRerunChooser(msg: ChatMessage): void {
+  const b = document.getElementById('mai-body');
+  if (!b) return;
+  const prompt = msg.queryForDepth || msg.videoMeta?.prompt || 'Video';
+  const tierSlot = mk('div', 'mai-card ai ddg-ai-body');
+  b.appendChild(tierSlot);
+  mountVideoStudioPrompt({
+    host: tierSlot,
+    query: prompt,
+    compact: true,
+    initialTier: msg.videoMeta?.videoTier,
+    initialBigRes: msg.videoMeta?.videoBigRes,
+    initialDurationSec: msg.videoMeta?.durationSec,
+    onPick: (sel) => {
+      tierSlot.remove();
+      maiSession.thread.push({ role: 'user', text: prompt });
+      const slot: ChatMessage = { role: 'model', text: '', pending: true, queryForDepth: prompt };
+      maiSession.thread.push(slot);
+      void maiExecuteVideoSlot(slot, prompt, sel);
+    },
+    onCancel: () => tierSlot.remove(),
+  });
+  b.scrollTop = b.scrollHeight;
+}
+
+async function maiExecuteAudioSlot(
+  replySlot: ChatMessage,
+  q: string,
+  sel: AudioStudioSelection
+): Promise<void> {
+  const lat = document.getElementById('mai-lat');
+  const audCfg = AUDIO_TIER_CONFIG[sel.audioTier];
+  const t0 = performance.now();
+  Object.assign(replySlot, {
+    pending: true,
+    isError: false,
+    audioMeta: undefined,
+    progress: `Composing ${audCfg.label} (${audCfg.qualityLabel})…`,
+    queryForDepth: q,
+  });
+  maiRenderHistory();
+  try {
+    const meta = await runAudioStudioGeneration(q, sel, {
+      onProgress: (stage, pct) => {
+        replySlot.progress = `${stage} (${pct}%)`;
+        if (replySlot._progEl) replySlot._progEl.textContent = replySlot.progress;
+      },
+    });
+    const ms = meta.elapsedMs || performance.now() - t0;
+    Object.assign(replySlot, {
+      pending: false,
+      isError: false,
+      text: `Composed audio **${meta.title}** (${meta.qualityLabel}, ${formatAudioDuration(meta.durationSec)})`,
+      engineLabel: `DDG Audio 27 · ${audCfg.label} (${meta.qualityLabel})`,
+      audioMeta: meta,
+      queryForDepth: q,
+    });
+    if (lat) {
+      lat.textContent = `${(ms / 1000).toFixed(1)}s · Audio`;
+      lat.classList.toggle('turbo', ms <= 4000);
+    }
+    maiStats.misses++;
+    saveMiniAISession();
+    maiRenderHistory();
+    maiUpdateSpeedLab(`Audio ${audCfg.label}`, ms, ms <= 4000);
+  } catch (e: unknown) {
+    Object.assign(replySlot, {
+      pending: false,
+      isError: true,
+      audioMeta: undefined,
+      text: `Audio generation failed: ${e instanceof Error ? e.message : 'Error'}`,
+      queryForDepth: q,
+    });
+    saveMiniAISession();
+    maiRenderHistory();
+  }
+}
+
+function maiOpenAudioRerunChooser(msg: ChatMessage): void {
+  const b = document.getElementById('mai-body');
+  if (!b) return;
+  const prompt = msg.queryForDepth || msg.audioMeta?.prompt || 'Ambient audio';
+  const tierSlot = mk('div', 'mai-card ai ddg-ai-body');
+  b.appendChild(tierSlot);
+  mountAudioStudioPrompt({
+    container: tierSlot,
+    query: prompt,
+    initialTier: msg.audioMeta?.audioTier,
+    initialDurationSec: msg.audioMeta?.durationSec,
+    initialStyle: msg.audioMeta?.style,
+    initialChannels: msg.audioMeta?.channels,
+    initialFormat: msg.audioMeta?.format,
+    initialReverb: msg.audioMeta?.reverb,
+    initialWarmth: msg.audioMeta?.warmth,
+    initialAutoFade: msg.audioMeta?.autoFade,
+    onChoose: (sel) => {
+      tierSlot.remove();
+      maiSession.thread.push({ role: 'user', text: prompt });
+      const slot: ChatMessage = { role: 'model', text: '', pending: true, queryForDepth: prompt };
+      maiSession.thread.push(slot);
+      void maiExecuteAudioSlot(slot, prompt, sel);
+    },
+    onCancel: () => tierSlot.remove(),
+  });
+  b.scrollTop = b.scrollHeight;
 }
 
 export function maiRenderHistory(): void {
@@ -2237,7 +5963,7 @@ export function maiRenderHistory(): void {
   maiUpdateMemPill();
   b.innerHTML = '';
   if (!maiSession.thread.length) {
-    b.innerHTML = `<div class="mai-card instant"><b>⚡ Blitz Ready + 🧠 Tab Memory</b><br>Ask facts, math, or <i>"best video game"</i> → <i>"so which one"</i>. Memory clears on <b>New</b> or when Mini AI closes.</div>`;
+    b.innerHTML = `<div class="mai-card instant"><b>⚡ Blitz Ready + 🧠 Tab Memory</b><br>Ask facts, math, <i>"best video game"</i> → <i>"so which one"</i>, <b>🎨 Image 27</b> for Images &amp; GIFs, <b>🎬 Video 27</b> for 5s–5m videos, or <b>🎧 Audio 27</b> for 5s–2h audio with 44.1/48/96 kHz DSP quality.</div>`;
     return;
   }
   maiSession.thread.forEach((m) => {
@@ -2248,17 +5974,80 @@ export function maiRenderHistory(): void {
     const c = mk('div', 'mai-card ' + (m.isInstant ? 'instant ' : 'ai ') + 'ddg-ai-body');
     if (m.pending) {
       const lounge = _maiActiveLounges.get(m);
+      const waitPanel = _maiActiveWaitPanels.get(m);
       if (lounge) {
         c.appendChild(lounge.element);
+      } else if (waitPanel) {
+        c.appendChild(waitPanel.element);
       } else {
         const pn = mk('div', 'ddg-progress-note', m.progress || 'Scanning…');
         m._progEl = pn;
         c.append(pn, mk('div', 'skel'));
       }
+    } else if (m.images?.length) {
+      c.appendChild(
+        renderImageResultBlock(m, {
+          compact: true,
+          onSelectCompare: (idx) => {
+            m.selectedImageIdx = idx;
+            saveMiniAISession();
+            maiRenderHistory();
+          },
+          onEditImage: (item) => void maiActivateEditRef(item),
+          onRerun: () => maiOpenRerunChooser(m),
+        })
+      );
+      if (m.engineLabel) c.appendChild(mk('div', 'ddg-engine-tag', m.engineLabel));
+    } else if (m.videoMeta && !m.isError) {
+      c.appendChild(
+        renderVideoResultBlock(m, {
+          compact: true,
+          onRerun: () => maiOpenVideoRerunChooser(m),
+          onOpenSource: (url) => {
+            osHooks.openApp?.('ddg');
+            ddgNav(url);
+          },
+        })
+      );
+      if (m.engineLabel) c.appendChild(mk('div', 'ddg-engine-tag', m.engineLabel));
+    } else if (m.audioMeta && !m.isError) {
+      c.appendChild(
+        renderAudioResultBlock(m, {
+          onRerun: () => maiOpenAudioRerunChooser(m),
+        })
+      );
+      if (m.engineLabel) c.appendChild(mk('div', 'ddg-engine-tag', m.engineLabel));
     } else {
       const tBar = ddgBuildTelemetryBar(m.stats);
       if (tBar) c.appendChild(tBar);
       c.appendChild(renderSafeMarkdown(m.text || ''));
+      if (m.isError && m.imageMeta) {
+        const retryBtn = mk('button', 'btn btn-accent', m.imageMeta.outputKind === 'gif' ? '↻ Retry GIF' : '↻ Retry Image');
+        retryBtn.type = 'button';
+        retryBtn.style.marginTop = '6px';
+        retryBtn.onclick = () => {
+          const meta = m.imageMeta!;
+          void maiExecuteImageSlot(
+            m,
+            m.queryForDepth || meta.prompt,
+            {
+              outputKind: meta.outputKind,
+              gifTier: meta.gifTier,
+              gifBigRes: meta.gifBigRes,
+              gifPreset: meta.gifPreset,
+              gifDurationSec: meta.gifDurationSec,
+              mode: meta.mode,
+              resolution: meta.resolution,
+              aspectRatio: meta.aspectRatio,
+              width: meta.width,
+              height: meta.height,
+              nativeSize: meta.nativeSize,
+            },
+            null
+          );
+        };
+        c.appendChild(retryBtn);
+      }
       if (m.sources?.length) {
         const sr = mk('div', 'ddg-cite-row');
         ddgAppendSources(sr, m.sources);
@@ -2321,7 +6110,7 @@ export async function maiRun(rawQuery: string, forcedDepth: string | null = null
       q
     );
   const mathVal = maiSafeMath(q);
-  if (mathVal !== null && !isMemorySensitive) {
+  if (mathVal !== null && !isMemorySensitive && !isImageModelSelected() && !isVideoModelSelected() && !isAudioModelSelected()) {
     const t0 = performance.now();
     maiStats.hits++;
     const ms = performance.now() - t0;
@@ -2342,7 +6131,7 @@ export async function maiRun(rawQuery: string, forcedDepth: string | null = null
     return;
   }
   const conv = maiUnitConvert(q);
-  if (conv && !isMemorySensitive) {
+  if (conv && !isMemorySensitive && !isImageModelSelected() && !isVideoModelSelected() && !isAudioModelSelected()) {
     const t0 = performance.now();
     maiStats.hits++;
     const ms = performance.now() - t0;
@@ -2363,23 +6152,47 @@ export async function maiRun(rawQuery: string, forcedDepth: string | null = null
     return;
   }
 
-  const executeMiniAI = async (coderTier?: CoderTierId) => {
+  const executeMiniAI = async (coderTier?: CoderTierId, engineXTier?: EngineXTierId) => {
     const depthKey = normalizeDepthKey(forcedDepth || settings.aiDepth);
     const t0 = performance.now();
-    const useLounge = Boolean(coderTier && CODER_TIER_CONFIG[coderTier].usesArcadeLounge);
+    const useLounge = Boolean(engineXTier || (coderTier && CODER_TIER_CONFIG[coderTier].usesArcadeLounge));
+    const initProgress = engineXTier
+      ? `Starting ${ENGINE_X_TIER_CONFIG[engineXTier].badge}…`
+      : coderTier
+      ? `Starting ${CODER_TIER_CONFIG[coderTier].badge}…`
+      : `Starting ${AI_DEPTH_CONFIG[depthKey].label}…`;
     const replySlot: ChatMessage = {
       role: 'model',
       text: '',
       pending: true,
-      progress: coderTier ? `Starting ${CODER_TIER_CONFIG[coderTier].badge}…` : `Starting ${AI_DEPTH_CONFIG[depthKey].label}…`,
+      progress: initProgress,
       queryForDepth: q,
       depthKey,
       coderTier,
+      engineXTier,
     };
     let lounge: BuildLoungeController | null = null;
-    if (useLounge && coderTier) {
+    let waitPanel: ResponseWaitPanelController | null = null;
+    if (useLounge && engineXTier) {
+      const exCfg = ENGINE_X_TIER_CONFIG[engineXTier];
+      lounge = createBuildLounge({
+        tierId: engineXTier === 'slice' ? 'deep' : 'openworld',
+        compact: true,
+        customConfig: {
+          badge: exCfg.badge,
+          label: exCfg.label,
+          usesArcadeLounge: exCfg.usesArcadeLounge,
+          autoOpenArcade: exCfg.autoOpenArcade,
+          readyLabel: exCfg.readyLabel,
+        },
+      });
+      _maiActiveLounges.set(replySlot, lounge);
+    } else if (useLounge && coderTier) {
       lounge = createBuildLounge({ tierId: coderTier, compact: true });
       _maiActiveLounges.set(replySlot, lounge);
+    } else {
+      waitPanel = createResponseWaitPanel({ initialStage: initProgress, compact: true });
+      _maiActiveWaitPanels.set(replySlot, waitPanel);
     }
     maiSession.thread.push(replySlot);
     maiRenderHistory();
@@ -2387,12 +6200,14 @@ export async function maiRun(rawQuery: string, forcedDepth: string | null = null
       const res = await runUnifiedAI(q, historySnap, {
         depth: depthKey,
         coderTier,
+        engineXTier,
         baseCode,
         topic: maiSession.lastTopic,
         convMemory: maiSession.memory,
         onProgress: (txt) => {
           replySlot.progress = txt;
           if (replySlot._progEl) replySlot._progEl.textContent = txt;
+          waitPanel?.setStage(txt);
         },
         onPercent: (pct, st) => {
           lounge?.setProgress(pct, st);
@@ -2401,6 +6216,8 @@ export async function maiRun(rawQuery: string, forcedDepth: string | null = null
       const finalize = () => {
         _maiActiveLounges.get(replySlot)?.destroy();
         _maiActiveLounges.delete(replySlot);
+        _maiActiveWaitPanels.get(replySlot)?.destroy();
+        _maiActiveWaitPanels.delete(replySlot);
         const ms = typeof res.stats?.ttfpMs === 'number' ? res.stats.ttfpMs : performance.now() - t0;
         Object.assign(replySlot, {
           pending: false,
@@ -2430,17 +6247,150 @@ export async function maiRun(rawQuery: string, forcedDepth: string | null = null
         lounge.markReady(finalize);
         return;
       }
+      if (waitPanel && waitPanel.hasUserInteracted()) {
+        waitPanel.markReady(finalize);
+        return;
+      }
       finalize();
     } catch {
       _maiActiveLounges.get(replySlot)?.destroy();
       _maiActiveLounges.delete(replySlot);
+      _maiActiveWaitPanels.get(replySlot)?.destroy();
+      _maiActiveWaitPanels.delete(replySlot);
       Object.assign(replySlot, { pending: false, text: 'Could not reach sources right now.', isError: true });
       saveMiniAISession();
       maiRenderHistory();
     }
   };
 
-  if (!forcedDepth && shouldPromptCoderTier(q, Boolean(baseCode || maiSession.memory?.lastCode))) {
+  const wantAudio =
+    !forcedDepth &&
+    !baseCode &&
+    !_maiPendingImageRef &&
+    (isAudioModelSelected() ||
+      (!isCodingModelSelected() && !isEngineXModelSelected() && !isImageModelSelected() && !isVideoModelSelected() && shouldPromptAudioStudio(q)));
+
+  if (wantAudio) {
+    maiRenderHistory();
+    const tierSlot = mk('div', 'mai-card ai ddg-ai-body');
+    b.appendChild(tierSlot);
+    mountAudioStudioPrompt({
+      container: tierSlot,
+      query: q,
+      onChoose: (sel) => {
+        tierSlot.remove();
+        const replySlot: ChatMessage = { role: 'model', text: '', pending: true, queryForDepth: q };
+        maiSession.thread.push(replySlot);
+        void maiExecuteAudioSlot(replySlot, q, sel);
+      },
+      onCancel: () => {
+        tierSlot.remove();
+        const idx = maiSession.thread.indexOf(userTurn);
+        if (idx >= 0) maiSession.thread.splice(idx, 1);
+        saveMiniAISession();
+        maiRenderHistory();
+      },
+    });
+    b.scrollTop = b.scrollHeight;
+    return;
+  }
+
+  const wantVideo =
+    !forcedDepth &&
+    !baseCode &&
+    !_maiPendingImageRef &&
+    (isVideoModelSelected() ||
+      (!isCodingModelSelected() && !isEngineXModelSelected() && !isImageModelSelected() && !isAudioModelSelected() && shouldPromptVideoStudio(q)));
+
+  if (wantVideo) {
+    maiRenderHistory();
+    const tierSlot = mk('div', 'mai-card ai ddg-ai-body');
+    b.appendChild(tierSlot);
+    mountVideoStudioPrompt({
+      host: tierSlot,
+      query: q,
+      compact: true,
+      onPick: (sel) => {
+        tierSlot.remove();
+        const replySlot: ChatMessage = { role: 'model', text: '', pending: true, queryForDepth: q };
+        maiSession.thread.push(replySlot);
+        void maiExecuteVideoSlot(replySlot, q, sel);
+      },
+      onCancel: () => {
+        tierSlot.remove();
+        const idx = maiSession.thread.indexOf(userTurn);
+        if (idx >= 0) maiSession.thread.splice(idx, 1);
+        saveMiniAISession();
+        maiRenderHistory();
+      },
+    });
+    b.scrollTop = b.scrollHeight;
+    return;
+  }
+
+  const wantImage =
+    !forcedDepth &&
+    !baseCode &&
+    (Boolean(_maiPendingImageRef) ||
+      isImageModelSelected() ||
+      (!isCodingModelSelected() && !isEngineXModelSelected() && !isVideoModelSelected() && !isAudioModelSelected() && shouldPromptImageStudio(q, false)));
+
+  if (wantImage) {
+    maiRenderHistory();
+    const tierSlot = mk('div', 'mai-card ai ddg-ai-body');
+    b.appendChild(tierSlot);
+    mountImageStudioPrompt({
+      host: tierSlot,
+      query: q,
+      compact: true,
+      hasReferenceImage: Boolean(_maiPendingImageRef),
+      onPick: (sel) => {
+        tierSlot.remove();
+        const refSnap = _maiPendingImageRef;
+        _maiPendingImageRef = null;
+        maiRenderRefStrip();
+        maiSyncModelUI();
+        const replySlot: ChatMessage = { role: 'model', text: '', pending: true, queryForDepth: q, imageTier: sel.mode };
+        maiSession.thread.push(replySlot);
+        void maiExecuteImageSlot(replySlot, q, sel, refSnap);
+      },
+      onCancel: () => {
+        tierSlot.remove();
+        const idx = maiSession.thread.indexOf(userTurn);
+        if (idx >= 0) maiSession.thread.splice(idx, 1);
+        saveMiniAISession();
+        maiRenderHistory();
+      },
+    });
+    b.scrollTop = b.scrollHeight;
+    return;
+  }
+
+  if (!forcedDepth && shouldPromptEngineXTier(q)) {
+    maiRenderHistory();
+    const tierSlot = mk('div', 'mai-card ai ddg-ai-body');
+    b.appendChild(tierSlot);
+    mountEngineXTierPrompt({
+      host: tierSlot,
+      query: q,
+      compact: true,
+      onPick: (exTier) => {
+        tierSlot.remove();
+        void executeMiniAI(undefined, exTier);
+      },
+      onCancel: () => {
+        tierSlot.remove();
+        const idx = maiSession.thread.indexOf(userTurn);
+        if (idx >= 0) maiSession.thread.splice(idx, 1);
+        saveMiniAISession();
+        maiRenderHistory();
+      },
+    });
+    b.scrollTop = b.scrollHeight;
+    return;
+  }
+
+  if (!forcedDepth && (baseCode || shouldPromptCoderTier(q, Boolean(maiSession.memory?.lastCode)))) {
     maiRenderHistory();
     const tierSlot = mk('div', 'mai-card ai ddg-ai-body');
     b.appendChild(tierSlot);
@@ -3076,31 +7026,73 @@ let audioCtx: AudioContext | null = null;
 let synthTimer: ReturnType<typeof setInterval> | null = null;
 let musicPlaying = false;
 let musicTrack = 0;
-let musicVol = 0.25;
+let musicVol = 0.72;
 let musicRaf = 0;
+let musicAudioEl: HTMLAudioElement | null = null;
+let musicAudioUrl = '';
+let musicLoadedTrack = -1;
+
+function ensureMusicAudioEl(): HTMLAudioElement {
+  if (!musicAudioEl) {
+    musicAudioEl = document.createElement('audio');
+    musicAudioEl.loop = true;
+    musicAudioEl.preload = 'auto';
+    musicAudioEl.setAttribute('playsinline', '');
+    musicAudioEl.setAttribute('webkit-playsinline', '');
+  }
+  if (musicLoadedTrack !== musicTrack || !musicAudioUrl) {
+    const prev = musicAudioUrl;
+    const blob = synthesizeAmbientLoopWav({
+      notes: TRACKS[musicTrack].notes,
+      durationSec: 8,
+      sampleRate: 22050,
+      warmth: true,
+      arp: true,
+    });
+    musicAudioUrl = URL.createObjectURL(blob);
+    musicLoadedTrack = musicTrack;
+    musicAudioEl.src = musicAudioUrl;
+    musicAudioEl.load();
+    if (prev) {
+      try {
+        URL.revokeObjectURL(prev);
+      } catch {
+        // ignore
+      }
+    }
+  }
+  musicAudioEl.volume = Math.max(0, Math.min(1, musicVol));
+  return musicAudioEl;
+}
 
 export function mountMusic(body: HTMLElement): void {
   body.innerHTML = `<div style="flex:1;display:flex;flex-direction:column;justify-content:space-between;padding:16px;gap:12px;">
     <div style="display:flex;justify-content:space-between;align-items:center;">
-      <div><h3 id="mus-title">${TRACKS[musicTrack].name}</h3><div style="font-size:11.5px;opacity:0.7;">WebAudio Ambient Synth</div></div>
+      <div><h3 id="mus-title">${TRACKS[musicTrack].name}</h3><div style="font-size:11.5px;opacity:0.7;">Ambient WAV Synth</div></div>
       <button class="btn" id="mus-next">Next Track</button>
     </div>
     <canvas id="mus-cv" style="width:100%;height:110px;border-radius:14px;background:rgba(0,0,0,0.28);"></canvas>
     <div style="display:flex;align-items:center;gap:12px;">
       <button class="btn btn-accent" id="mus-play">${musicPlaying ? '⏸ Pause' : '▶ Play'}</button>
-      <input type="range" class="glass-slider" id="mus-vol" min="0" max="0.6" step="0.02" value="${musicVol}">
+      <input type="range" class="glass-slider" id="mus-vol" min="0" max="1" step="0.02" value="${musicVol}">
     </div>
   </div>`;
   body.querySelector<HTMLButtonElement>('#mus-next')!.onclick = () => {
     musicTrack = (musicTrack + 1) % TRACKS.length;
     const tEl = document.getElementById('mus-title');
     if (tEl) tEl.textContent = TRACKS[musicTrack].name;
+    if (musicPlaying) {
+      enablePlaybackAudioSession();
+      const el = ensureMusicAudioEl();
+      el.play().catch(() => {});
+    }
   };
   body.querySelector<HTMLButtonElement>('#mus-play')!.onclick = toggleMusicPlay;
   const volIn = body.querySelector<HTMLInputElement>('#mus-vol');
   if (volIn) {
     volIn.oninput = () => {
       musicVol = Number(volIn.value);
+      if (musicAudioEl) musicAudioEl.volume = Math.max(0, Math.min(1, musicVol));
     };
   }
   drawMusicVis();
@@ -3111,33 +7103,95 @@ export function toggleMusicPlay(): void {
   const b = document.getElementById('mus-play');
   if (b) b.textContent = musicPlaying ? '⏸ Pause' : '▶ Play';
   if (musicPlaying) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const Ctx = window.AudioContext || (window as any).webkitAudioContext;
-    if (!audioCtx && Ctx) audioCtx = new Ctx();
-    if (audioCtx?.state === 'suspended') audioCtx.resume().catch(() => {});
-    let step = 0;
-    if (synthTimer) clearInterval(synthTimer);
-    synthTimer = setInterval(() => {
-      if (!musicPlaying || !audioCtx) return;
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = 'sine';
-      osc.frequency.value = TRACKS[musicTrack].notes[step++ % TRACKS[musicTrack].notes.length];
-      gain.gain.setValueAtTime(musicVol * 0.25, audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.55);
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start();
-      osc.stop(audioCtx.currentTime + 0.56);
-    }, 580);
+    enablePlaybackAudioSession();
+    try {
+      const el = ensureMusicAudioEl();
+      const p = el.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {
+          // Fallback to WebAudio synth if <audio> playback is blocked
+          try {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const Ctx = window.AudioContext || (window as any).webkitAudioContext;
+            if ((!audioCtx || audioCtx.state === 'closed') && Ctx) audioCtx = new Ctx();
+            if (audioCtx && audioCtx.state !== 'running' && audioCtx.state !== 'closed') audioCtx.resume().catch(() => {});
+          } catch {
+            audioCtx = null;
+          }
+          let step = 0;
+          if (synthTimer) clearInterval(synthTimer);
+          synthTimer = setInterval(() => {
+            if (!musicPlaying || !audioCtx || audioCtx.state === 'closed') return;
+            try {
+              const osc = audioCtx.createOscillator();
+              const gain = audioCtx.createGain();
+              osc.type = 'sine';
+              osc.frequency.value = TRACKS[musicTrack].notes[step++ % TRACKS[musicTrack].notes.length];
+              const peak = Math.max(0.0002, musicVol * 0.32);
+              gain.gain.setValueAtTime(peak, audioCtx.currentTime);
+              gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.55);
+              osc.connect(gain);
+              gain.connect(audioCtx.destination);
+              osc.start();
+              osc.stop(audioCtx.currentTime + 0.56);
+            } catch {
+              // ignore transient WebAudio scheduling errors
+            }
+          }, 580);
+        });
+      }
+    } catch {
+      // ignore
+    }
     cancelAnimationFrame(musicRaf);
     drawMusicVis();
   } else {
+    try {
+      musicAudioEl?.pause();
+    } catch {
+      // ignore
+    }
     if (synthTimer) clearInterval(synthTimer);
     synthTimer = null;
     cancelAnimationFrame(musicRaf);
     drawMusicVis();
   }
+}
+
+export function controlMusicDirect(action: 'play' | 'pause' | 'toggle' | 'next' | 'track', trackIndex?: number): string {
+  if (action === 'track' && typeof trackIndex === 'number' && TRACKS[trackIndex]) {
+    musicTrack = trackIndex;
+    const tEl = document.getElementById('mus-title');
+    if (tEl) tEl.textContent = TRACKS[musicTrack].name;
+    if (!musicPlaying) toggleMusicPlay();
+    else {
+      enablePlaybackAudioSession();
+      const el = ensureMusicAudioEl();
+      el.play().catch(() => {});
+    }
+    return `Playing ${TRACKS[musicTrack].name}`;
+  }
+  if (action === 'next') {
+    musicTrack = (musicTrack + 1) % TRACKS.length;
+    const tEl = document.getElementById('mus-title');
+    if (tEl) tEl.textContent = TRACKS[musicTrack].name;
+    if (musicPlaying) {
+      enablePlaybackAudioSession();
+      const el = ensureMusicAudioEl();
+      el.play().catch(() => {});
+    }
+    return `Switched to ${TRACKS[musicTrack].name}`;
+  }
+  if (action === 'play') {
+    if (!musicPlaying) toggleMusicPlay();
+    return `Playing ${TRACKS[musicTrack].name}`;
+  }
+  if (action === 'pause') {
+    if (musicPlaying) toggleMusicPlay();
+    return `Paused ${TRACKS[musicTrack].name}`;
+  }
+  toggleMusicPlay();
+  return `${musicPlaying ? 'Playing' : 'Paused'} ${TRACKS[musicTrack].name}`;
 }
 
 export function drawMusicVis(): void {
@@ -4539,4 +8593,263 @@ export function eduMountUI(container: HTMLElement, initialQ = ''): void {
 
   _eduViews.add(render);
   render();
+}
+
+/* ============================================
+   DEDICATED YOUTUBE & 5M SHORTS APP
+   ============================================ */
+export interface YouTubeMountOptions {
+  initialTab?: 'home' | 'shorts' | 'search';
+  initialTopicId?: string;
+  initialQuery?: string;
+  externalUrl?: string;
+}
+
+export function mountYouTube(body: HTMLElement, options: YouTubeMountOptions = {}): void {
+  body.innerHTML = '';
+  const shell = mk('div', 'yt-app-shell');
+
+  let activeTab: 'home' | 'shorts' | 'search' = options.initialTab || 'home';
+  let activeTopicId = options.initialTopicId || 'all_topics';
+  let activeQuery = options.initialQuery || 'all topics';
+  let activePage = 1;
+  let activeFilter: VideoFilterKind = 'all';
+  let shortsPos = 0;
+  let shortsTargetYtId = '';
+  let shortsCtrl: YtShortsController | null = null;
+
+  const topBar = mk('div', 'yt-app-bar');
+  const brand = mk('div', 'yt-app-brand');
+  brand.append(mk('span', 'yt-app-logo-mark', '▶'), mk('span', 'yt-app-brand-txt', 'YouTube'));
+
+  const searchForm = mk('form', 'yt-app-search') as HTMLFormElement;
+  const searchInp = mk('input', 'yt-app-search-in') as HTMLInputElement;
+  searchInp.type = 'text';
+  searchInp.placeholder = 'Search 10,000,000,000+ YouTube videos across all topics…';
+  if (options.initialQuery && options.initialQuery !== 'all topics') {
+    searchInp.value = options.initialQuery;
+  }
+  const searchGo = mk('button', 'btn btn-accent', 'Search');
+  searchGo.type = 'submit';
+  searchGo.style.cssText = 'padding:5px 12px;font-size:12px;';
+  searchForm.append(searchInp, searchGo);
+
+  const navTabs = mk('div', 'yt-app-tabs');
+  const tabBtns: Record<'home' | 'shorts' | 'search', HTMLButtonElement> = {
+    home: mk('button', 'ddg-mini-tab active', 'Home Feed') as HTMLButtonElement,
+    shorts: mk('button', 'ddg-mini-tab', '5B Shorts') as HTMLButtonElement,
+    search: mk('button', 'ddg-mini-tab', '10B+ Videos') as HTMLButtonElement,
+  };
+  (['home', 'shorts', 'search'] as const).forEach((id) => {
+    tabBtns[id].type = 'button';
+    navTabs.appendChild(tabBtns[id]);
+  });
+  if (options.externalUrl) {
+    const extA = mk('a', 'btn', 'External ↗');
+    extA.href = aicSafeHttpUrl(options.externalUrl) || 'https://www.youtube.com/';
+    extA.target = '_blank';
+    extA.rel = 'noopener noreferrer';
+    extA.style.cssText = 'padding:4px 9px;font-size:11px;text-decoration:none;';
+    navTabs.appendChild(extA);
+  }
+
+  topBar.append(brand, searchForm, navTabs);
+
+  const viewport = mk('div', 'yt-app-body');
+  shell.append(topBar, viewport);
+  body.appendChild(shell);
+
+  const destroyShorts = () => {
+    if (shortsCtrl) {
+      shortsCtrl.destroy();
+      shortsCtrl = null;
+    }
+  };
+
+  const syncTabs = () => {
+    (['home', 'shorts', 'search'] as const).forEach((id) => {
+      tabBtns[id].classList.toggle('active', activeTab === id);
+    });
+  };
+
+  const renderView = () => {
+    destroyShorts();
+    syncTabs();
+    viewport.innerHTML = '';
+
+    if (activeTab === 'shorts') {
+      const shortsWrap = mk('div', 'yt-app-shorts-wrap');
+      shortsCtrl = mountYtShortsFeed({
+        host: shortsWrap,
+        compact: false,
+        initialPos: shortsPos,
+        initialYoutubeId: shortsTargetYtId,
+        isSoundOn: () => true,
+      });
+      viewport.appendChild(shortsWrap);
+      return;
+    }
+
+    if (activeTab === 'home') {
+      const pad = mk('div', 'yt-app-pad');
+      pad.appendChild(
+        buildMediaDiscoverySections({
+          initialTopicId: activeTopicId,
+          onOpenShorts: (pos, youtubeId) => {
+            shortsPos = pos;
+            shortsTargetYtId = youtubeId || '';
+            activeTab = 'shorts';
+            renderView();
+          },
+          onOpenAllVideos: (topicQ) => {
+            activeQuery = topicQ;
+            activePage = 1;
+            activeFilter = 'all';
+            searchInp.value = topicQ;
+            activeTab = 'search';
+            renderView();
+          },
+        })
+      );
+      viewport.appendChild(pad);
+      return;
+    }
+
+    // Search 10,000,000,000+ Videos view
+    const pad = mk('div', 'yt-app-pad');
+    const subBar = mk('div', 'ddg-subbar');
+    const fRow = mk('div', 'ddg-subfilters');
+    (
+      [
+        ['all', 'All 10B Videos'],
+        ['hd', '4K / 1440p'],
+        ['tutorial', 'Tutorials'],
+        ['doc', 'Documentaries'],
+        ['shorts', 'Shorts (5B)'],
+      ] as const
+    ).forEach(([fk, fl]) => {
+      const fb = mk('button', 'ddg-mini-tab' + (activeFilter === fk ? ' active' : ''), fl) as HTMLButtonElement;
+      fb.type = 'button';
+      fb.onclick = () => {
+        activeFilter = fk;
+        activePage = 1;
+        renderView();
+      };
+      fRow.appendChild(fb);
+    });
+    const randPageBtn = mk('button', 'btn', 'Random Page') as HTMLButtonElement;
+    randPageBtn.type = 'button';
+    randPageBtn.style.cssText = 'padding:4px 10px;font-size:11.5px;';
+    const surpriseVidBtn = mk('button', 'btn btn-accent', '🎲 Surprise Video') as HTMLButtonElement;
+    surpriseVidBtn.type = 'button';
+    surpriseVidBtn.style.cssText = 'padding:4px 10px;font-size:11.5px;';
+    surpriseVidBtn.onclick = () => ddgOpenVideoPlayer(getSurpriseVideo(activeQuery));
+    fRow.append(randPageBtn, surpriseVidBtn);
+
+    const countEl = mk('span', 'ddg-count-meta', '');
+    subBar.append(countEl, fRow);
+    const grid = mk('div', 'ddg-vid-grid');
+    const pageWrap = mk('div');
+    pad.append(subBar, grid, pageWrap);
+    viewport.appendChild(pad);
+
+    const drawResults = () => {
+      const cached = HOME_LIVE_VIDEOS_CACHE.get(activeQuery) || [];
+      const resPage = getVideoResultsPage(activeQuery, activePage, cached, activeFilter);
+      const unitLabel = activeFilter === 'shorts' ? 'YouTube Shorts' : 'YouTube videos';
+      countEl.textContent = `About ${resPage.totalCount.toLocaleString()} ${unitLabel} for "${activeQuery}" · Page ${activePage.toLocaleString()} of ${resPage.totalPages.toLocaleString()}`;
+      randPageBtn.onclick = () => {
+        activePage = Math.floor(Math.random() * resPage.totalPages) + 1;
+        drawResults();
+        viewport.scrollTop = 0;
+      };
+      grid.innerHTML = '';
+      resPage.items.forEach((v) => {
+        const card = mk('div', 'ddg-vid-card');
+        const thumbWrap = mk('div', 'ddg-vid-thumb');
+        const im = mk('img');
+        im.src = v.thumb;
+        im.alt = v.title;
+        im.loading = 'lazy';
+        im.referrerPolicy = 'no-referrer';
+        im.onerror = () => {
+          im.src = makeFallbackSvgData(`▶ ${v.title.slice(0, 22)}`, '#1e293b', '#ef4444');
+        };
+        thumbWrap.append(im, mk('span', 'ddg-vid-dur', v.duration));
+        const info = mk('div', 'ddg-vid-info');
+        info.append(
+          mk('div', 'ddg-vid-t', v.title),
+          mk('div', 'ddg-vid-m', `${v.channel} · ${v.viewsLabel} · ${v.qualityLabel}`),
+          mk('div', 'ddg-snippet', v.snippet)
+        );
+        card.append(thumbWrap, info);
+        card.onclick = () => {
+          if (v.kind === 'short' && typeof v.shortPos === 'number') {
+            shortsPos = v.shortPos;
+            activeTab = 'shorts';
+            renderView();
+          } else {
+            ddgOpenVideoPlayer(v);
+          }
+        };
+        grid.appendChild(card);
+      });
+      pageWrap.innerHTML = '';
+      pageWrap.appendChild(
+        buildPaginationBar(
+          activePage,
+          resPage.totalPages,
+          (np) => {
+            activePage = np;
+            drawResults();
+            viewport.scrollTop = 0;
+          },
+          {
+            onSurpriseVideo: () => ddgOpenVideoPlayer(getSurpriseVideo(activeQuery)),
+          }
+        )
+      );
+    };
+
+    drawResults();
+    if (!HOME_LIVE_VIDEOS_CACHE.has(activeQuery)) {
+      const targetQ = activeQuery;
+      const fetchQ = targetQ === 'all topics' ? 'science nature music gaming' : targetQ;
+      void fetch(`/api/search/live?q=${encodeURIComponent(fetchQ)}`)
+        .then((r) => r.json())
+        .then((j: Partial<LiveSearchPayload>) => {
+          if (Array.isArray(j?.videos) && j.videos.length) {
+            HOME_LIVE_VIDEOS_CACHE.set(targetQ, j.videos);
+            if (grid.isConnected && activeTab === 'search' && activeQuery === targetQ) drawResults();
+          }
+        })
+        .catch(() => {
+          // keep deterministic catalog
+        });
+    }
+  };
+
+  tabBtns.home.onclick = () => {
+    activeTab = 'home';
+    renderView();
+  };
+  tabBtns.shorts.onclick = () => {
+    activeTab = 'shorts';
+    renderView();
+  };
+  tabBtns.search.onclick = () => {
+    activeTab = 'search';
+    renderView();
+  };
+
+  searchForm.onsubmit = (e) => {
+    e.preventDefault();
+    const val = searchInp.value.trim();
+    activeQuery = val || 'all topics';
+    activePage = 1;
+    activeTab = 'search';
+    renderView();
+  };
+
+  renderView();
 }

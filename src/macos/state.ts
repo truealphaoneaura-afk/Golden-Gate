@@ -1,4 +1,41 @@
-import { AIC_FALLBACK, AI_DEPTH_CONFIG, AI_MODEL_OPTIONS, CODING_MODEL_ID, CatalogTool, RecOption } from './constants';
+import {
+  AIC_FALLBACK,
+  AI_DEPTH_CONFIG,
+  AI_MODEL_OPTIONS,
+  CODING_MODEL_ID,
+  ENGINE_X_MODEL_ID,
+  EngineXTierId,
+  CatalogTool,
+  GifBigResId,
+  GifPresetId,
+  GifTierId,
+  IMAGE_MODEL_ID,
+  VIDEO_MODEL_ID,
+  AUDIO_MODEL_ID,
+  AudioChannelId,
+  AudioFormatId,
+  AudioStyleId,
+  AudioTierId,
+  ImageAspectId,
+  ImageOutputKind,
+  ImageResolutionId,
+  ImageTierId,
+  VideoBigResId,
+  VideoPresetId,
+  VideoTierId,
+  MAX_STORED_CODE_CHARS,
+  RecOption,
+  ULTRA_MODEL_ID,
+  UltraDepthId,
+  UltraDomainId,
+  GIF_ULTRA_MODEL_ID,
+  GAMING_MODEL_ID,
+  GifUltraDitherId,
+  GifUltraFormatId,
+  GifUltraFps,
+  GifUltraLoopMode,
+  GifUltraPaletteId,
+} from './constants';
 import { uid } from './utils';
 
 export interface AISource {
@@ -20,6 +57,8 @@ export interface AIStats {
   targetMs?: number;
   noAbort?: boolean;
   cacheHit?: boolean;
+  verified?: boolean;
+  thinkingLevel?: string;
 }
 
 export interface ConvMemory {
@@ -39,6 +78,165 @@ export interface ConvMemory {
   lastCodeLang?: string;
 }
 
+export interface GeneratedImageItem {
+  id: string;
+  dataUrl: string;
+  svg?: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  label: string;
+  refinedPrompt?: string;
+}
+
+export interface GeneratedImageMeta {
+  outputKind?: ImageOutputKind;
+  gifTier?: GifTierId;
+  gifBigRes?: GifBigResId;
+  gifPreset?: GifPresetId;
+  gifDurationSec?: number;
+  mode: ImageTierId;
+  resolution: ImageResolutionId;
+  aspectRatio: ImageAspectId;
+  width: number;
+  height: number;
+  nativeSize: '1K' | '2K' | '4K';
+  prompt: string;
+  modelUsed: string;
+  elapsedMs: number;
+}
+
+export type VideoBackdropKind =
+  | 'city'
+  | 'mountains'
+  | 'ocean'
+  | 'space'
+  | 'forest'
+  | 'castle'
+  | 'desert'
+  | 'neon'
+  | 'abstract';
+
+export type VideoParticleKind =
+  | 'stars'
+  | 'rain'
+  | 'snow'
+  | 'embers'
+  | 'sakura'
+  | 'dust'
+  | 'fireflies'
+  | 'sparkles';
+
+export type VideoCameraKind =
+  | 'pan-right'
+  | 'pan-left'
+  | 'zoom-in'
+  | 'pull-back'
+  | 'orbit'
+  | 'drift';
+
+export interface VideoSceneSpec {
+  title: string;
+  caption: string;
+  backdrop: VideoBackdropKind;
+  particles: VideoParticleKind;
+  camera: VideoCameraKind;
+  skyTop: [number, number, number];
+  skyMid: [number, number, number];
+  skyHor: [number, number, number];
+  groundRgb: [number, number, number];
+  accent: string;
+  timeOfDay: number;
+  chordHz: number;
+  durationSec: number;
+}
+
+export type VideoResearchSourceCategory =
+  | 'wiki'
+  | 'web'
+  | 'research'
+  | 'community'
+  | 'media';
+
+export interface VideoResearchSource {
+  title: string;
+  url: string;
+  domain: string;
+  sourceIndex: string;
+  category: VideoResearchSourceCategory;
+  excerpt: string;
+  status: 'read' | 'snippet';
+}
+
+export interface VideoResearchMeta {
+  targetPages: number;
+  totalCandidates: number;
+  pagesAttempted: number;
+  pagesRead: number;
+  pagesSkipped: number;
+  indexesHit: string[];
+  elapsedMs: number;
+  skippedEarly?: boolean;
+  offlineFallback?: boolean;
+  dossierSummary: string;
+  keyFacts: string[];
+  visualCues: string[];
+  sources: VideoResearchSource[];
+}
+
+export interface GeneratedVideoMeta {
+  videoTier: VideoTierId;
+  videoBigRes?: VideoBigResId;
+  videoPreset: VideoPresetId;
+  durationSec: number;
+  aspectRatio: '9:16' | '16:9';
+  width: number;
+  height: number;
+  resLabel: string;
+  title: string;
+  subtitle: string;
+  prompt: string;
+  modelUsed: string;
+  elapsedMs: number;
+  scenes: VideoSceneSpec[];
+  aiDirected?: boolean;
+  researchMeta?: VideoResearchMeta;
+}
+
+export interface AudioChapterSpec {
+  title: string;
+  description: string;
+  startSec: number;
+  endSec: number;
+  rootMidi: number;
+  scale: 'minor' | 'major' | 'pentatonic' | 'dorian' | 'lydian' | 'phrygian';
+  energy: number; // 0.15 - 1.0
+  tempoBpm: number;
+  texture: 'pad' | 'arp' | 'keys' | 'drone' | 'rain' | 'surf' | 'wind' | 'pulse' | 'strings';
+  accentColor: string;
+}
+
+export interface GeneratedAudioMeta {
+  audioTier: AudioTierId;
+  durationSec: number;
+  sampleRate: 44100 | 48000 | 96000;
+  bitDepth: 16 | 24 | 32;
+  qualityLabel: string;
+  channels: AudioChannelId;
+  format: AudioFormatId;
+  style: AudioStyleId;
+  reverb: boolean;
+  warmth: boolean;
+  autoFade: boolean;
+  title: string;
+  subtitle: string;
+  prompt: string;
+  modelUsed: string;
+  elapsedMs: number;
+  chapters: AudioChapterSpec[];
+  aiComposed?: boolean;
+}
+
 export interface ChatMessage {
   role: 'user' | 'model';
   text: string;
@@ -50,6 +248,15 @@ export interface ChatMessage {
   queryForDepth?: string;
   depthKey?: string;
   coderTier?: import('./constants').CoderTierId;
+  engineXTier?: EngineXTierId;
+  imageTier?: ImageTierId;
+  images?: GeneratedImageItem[];
+  imageMeta?: GeneratedImageMeta;
+  videoMeta?: GeneratedVideoMeta;
+  audioMeta?: GeneratedAudioMeta;
+  ultraMeta?: UltraSearchMeta;
+  gifUltraMeta?: GifUltraMeta;
+  selectedImageIdx?: number;
   isError?: boolean;
   isInstant?: boolean;
   pending?: boolean;
@@ -57,6 +264,117 @@ export interface ChatMessage {
   progress?: string;
   _progEl?: HTMLElement;
   _onPercent?: (pct: number, stage?: string) => void;
+}
+
+export interface UltraResultItem {
+  citeId: number;
+  title: string;
+  url: string;
+  domainHost: string;
+  snippet: string;
+  source: string;
+  sourceId: string;
+  domain: UltraDomainId;
+  meta: string[];
+  thumb?: string;
+  doi?: string;
+}
+
+export interface UltraSourceStatus {
+  id: string;
+  name: string;
+  domain: UltraDomainId;
+  state: 'pending' | 'done' | 'empty' | 'unavailable';
+  count: number;
+  elapsedMs: number;
+}
+
+export interface UltraSearchMeta {
+  query: string;
+  depth: UltraDepthId;
+  totalSources: number;
+  succeededSources: number;
+  totalItems: number;
+  elapsedMs: number;
+  model: string;
+  reportText: string;
+  sources: UltraSourceStatus[];
+  items: UltraResultItem[];
+  done?: boolean;
+  aborted?: boolean;
+  error?: string;
+}
+
+export type GifUltraArchetype =
+  | 'neon_city'
+  | 'bridge_ocean'
+  | 'jellyfish_deep'
+  | 'aurora_lake'
+  | 'cabin_snow'
+  | 'cosmos_planet'
+  | 'mountain_waterfall'
+  | 'desert_sunset'
+  | 'sakura_temple'
+  | 'lantern_sky'
+  | 'cyber_prism'
+  | 'fire_phoenix';
+
+export interface GifUltraSceneSpec {
+  title: string;
+  mood: string;
+  archetype: GifUltraArchetype;
+  seed: number;
+  skyTop: string;
+  skyMid: string;
+  skyHorizon: string;
+  groundColor: string;
+  waterColor: string;
+  accentPrimary: string;
+  accentSecondary: string;
+  glowColor: string;
+  particleColor: string;
+  particleKind: 'rain' | 'snow' | 'embers' | 'fireflies' | 'sakura' | 'plankton' | 'stars' | 'sparks' | 'steam';
+  particleCount: number;
+  cameraMove: 'drift' | 'zoom_breathe' | 'pan_sway' | 'orbit' | 'tilt_rise';
+  cameraStrength: number;
+  lightingRays: boolean;
+  waterReflection: boolean;
+  bloomIntensity: number;
+  filmGrain: number;
+  vignette: number;
+  speedMultiplier: number;
+  fogDensity: number;
+  directorNote: string;
+  layerHints: string[];
+  modelUsed: string;
+  aiDirected: boolean;
+}
+
+export interface GifUltraMeta {
+  prompt: string;
+  format: GifUltraFormatId;
+  width: number;
+  height: number;
+  durationSec: number;
+  fps: GifUltraFps;
+  dither: GifUltraDitherId;
+  palette: GifUltraPaletteId;
+  loopMode: GifUltraLoopMode;
+  seamlessLoop: boolean;
+  status: 'directing' | 'rendering' | 'encoding' | 'ready' | 'error' | 'cancelled';
+  stageLabel: string;
+  progress: number;
+  frameCount: number;
+  renderedFrames: number;
+  fileSizeBytes: number;
+  effectiveGifFps: number;
+  elapsedMs: number;
+  scene: GifUltraSceneSpec | null;
+  error?: string;
+  hasRefImage?: boolean;
+  gifUrl?: string;
+  webmUrl?: string;
+  posterUrl?: string;
 }
 
 export interface AssistFollowUp {
@@ -90,6 +408,7 @@ export interface DDGTab {
   aiResearchCorpus: unknown;
   aiMemory: ConvMemory;
   aiAssistCards: Record<string, AssistCardSnapshot>;
+  aiWorkspaceTab?: 'chat' | 'gaming';
 }
 
 export interface VfsNode {
@@ -145,12 +464,14 @@ export const settings = {
   touchMode: 'auto' as 'auto' | 'on' | 'off',
   pencilOnly: false,
   pencilSensitivity: 1.0,
-  aiModel: 'gemini-3.5-flash-lite',
+  aiModel: 'gemini-helium',
   aiMode: 'auto' as 'auto' | 'web' | 'gemini',
   aiDepth: 'blitz',
   askDepthEachTime: false,
   aiStyle: 'concise',
-  aiGrounding: false,
+  aiGrounding: true,
+  aiDeepThink: true,
+  ultraDepth: 'deep' as UltraDepthId,
 };
 
 export const serverAiState = {
@@ -168,6 +489,38 @@ export function ddgDepthLabel(): string {
 
 export function isCodingModelSelected(): boolean {
   return settings.aiModel === CODING_MODEL_ID;
+}
+
+export function isEngineXModelSelected(): boolean {
+  return settings.aiModel === ENGINE_X_MODEL_ID;
+}
+
+export function isAnyCodingModelSelected(): boolean {
+  return settings.aiModel === CODING_MODEL_ID || settings.aiModel === ENGINE_X_MODEL_ID;
+}
+
+export function isImageModelSelected(): boolean {
+  return settings.aiModel === IMAGE_MODEL_ID;
+}
+
+export function isVideoModelSelected(): boolean {
+  return settings.aiModel === VIDEO_MODEL_ID;
+}
+
+export function isAudioModelSelected(): boolean {
+  return settings.aiModel === AUDIO_MODEL_ID;
+}
+
+export function isUltraModelSelected(): boolean {
+  return settings.aiModel === ULTRA_MODEL_ID;
+}
+
+export function isGifUltraModelSelected(): boolean {
+  return settings.aiModel === GIF_ULTRA_MODEL_ID;
+}
+
+export function isGamingModelSelected(): boolean {
+  return settings.aiModel === GAMING_MODEL_ID;
 }
 
 export function ddgModelLabel(modelId = settings.aiModel): string {
@@ -331,7 +684,7 @@ export function normalizeConvMemory(m: unknown): ConvMemory {
   base.lastPick = typeof obj.lastPick === 'string' ? obj.lastPick : '';
   base.lastPickIndex = typeof obj.lastPickIndex === 'number' ? obj.lastPickIndex : -1;
   base.lastRecKey = typeof obj.lastRecKey === 'string' ? obj.lastRecKey : '';
-  base.lastCode = typeof obj.lastCode === 'string' ? obj.lastCode.slice(0, 24000) : '';
+  base.lastCode = typeof obj.lastCode === 'string' ? obj.lastCode.slice(0, MAX_STORED_CODE_CHARS) : '';
   base.lastCodeLang = typeof obj.lastCodeLang === 'string' ? obj.lastCodeLang : '';
   return base;
 }
@@ -352,7 +705,7 @@ export function serializeThreadForSession(thread: ChatMessage[] | undefined): Ch
     .slice(-100)
     .map((m) => ({
       role: m.role === 'user' ? 'user' : 'model',
-      text: String(m.text || '').slice(0, 18000),
+      text: String(m.text || '').slice(0, 48000),
       topic: m.topic || '',
       sources: Array.isArray(m.sources) ? m.sources.slice(0, 8) : [],
       engineLabel: m.engineLabel || '',
@@ -361,6 +714,41 @@ export function serializeThreadForSession(thread: ChatMessage[] | undefined): Ch
       queryForDepth: m.queryForDepth || '',
       depthKey: m.depthKey || '',
       coderTier: m.coderTier,
+      engineXTier: m.engineXTier,
+      imageTier: m.imageTier,
+      imageMeta: m.imageMeta,
+      audioMeta: m.audioMeta,
+      ultraMeta: m.ultraMeta
+        ? {
+            ...m.ultraMeta,
+            items: (m.ultraMeta.items || []).slice(0, 60),
+            reportText: String(m.ultraMeta.reportText || '').slice(0, 24000),
+          }
+        : undefined,
+      gifUltraMeta: m.gifUltraMeta
+        ? {
+            ...m.gifUltraMeta,
+            gifUrl: undefined,
+            webmUrl: undefined,
+            posterUrl:
+              m.gifUltraMeta.posterUrl && !m.gifUltraMeta.posterUrl.startsWith('blob:') && m.gifUltraMeta.posterUrl.length <= 120000
+                ? m.gifUltraMeta.posterUrl
+                : undefined,
+          }
+        : undefined,
+      selectedImageIdx: typeof m.selectedImageIdx === 'number' ? m.selectedImageIdx : undefined,
+      images: Array.isArray(m.images)
+        ? m.images.slice(0, 2).map((im) => ({
+            id: im.id,
+            dataUrl: im.dataUrl && !im.dataUrl.startsWith('blob:') && im.dataUrl.length <= 160000 ? im.dataUrl : '',
+            svg: im.svg && im.svg.length <= 120000 ? im.svg : undefined,
+            mimeType: im.mimeType || 'image/png',
+            width: im.width,
+            height: im.height,
+            label: im.label,
+            refinedPrompt: im.refinedPrompt ? String(im.refinedPrompt).slice(0, 600) : undefined,
+          }))
+        : undefined,
       isError: Boolean(m.isError),
     }));
 }
@@ -370,10 +758,11 @@ export const ddgState = {
   activeId: null as string | null,
   sidebarOpen: false,
   inspectorOpen: false,
-  homeMode: 'ai' as 'ai' | 'search',
+  homeMode: 'ai' as 'ai' | 'search' | 'ultra',
   trackersBlocked: 14,
   bookmarks: [
     { title: 'AI Chat', url: 'ddg://ai' },
+    { title: 'Gaming AI', url: 'ddg://ai?tab=gaming' },
     { title: 'EDU Studio', url: 'ddg://edu' },
     { title: 'AI Catalog', url: 'ddg://catalog' },
     { title: 'Weather', url: 'ddg://weather' },
@@ -545,6 +934,7 @@ export interface OSHooks {
   openApp: (id: string) => void;
   focusWindow: (id: string) => void;
   minimizeWindow: (id: string) => void;
+  maximizeWindow: (id: string) => void;
   closeWindow: (id: string, opts?: { preserveSession?: boolean }) => void;
   clampAllWindowsToViewport: () => void;
   renderDock: () => void;
@@ -554,6 +944,7 @@ export interface OSHooks {
   openMiniAIQuery: (q: string) => void;
   openEDU: (q?: string) => void;
   openAICatalog: (q?: string) => void;
+  openAstral: (task?: string) => void;
   renderSettingsTab: (tab: string) => void;
   ddgRenderChrome: () => void;
   eduRefreshAllViews: () => void;

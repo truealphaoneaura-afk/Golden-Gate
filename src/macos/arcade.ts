@@ -1,8 +1,22 @@
-import { CODER_TIER_CONFIG, CODER_TIER_ORDER, CoderTierId } from './constants';
+import {
+  CODER_TIER_CONFIG,
+  CODER_TIER_ORDER,
+  CoderTierId,
+  ENGINE_X_TIER_CONFIG,
+  ENGINE_X_TIER_ORDER,
+  EngineXTierId,
+  MODEL_CATEGORY_TABS,
+  ModelCategoryId,
+  getModelEntry,
+  getModelsByCategory,
+} from './constants';
+import { settings } from './state';
 import { enterGameFullscreen, exitGameFullscreen, mk } from './utils';
+import { mountYtShortsFeed } from './shorts';
 
-export type MiniGameKind = 'snake' | 'minesweeper' | 'breakout';
+export type MiniGameKind = 'shorts' | 'snake' | 'minesweeper' | 'breakout';
 
+let _preferredLoungeTab: MiniGameKind = 'shorts';
 let _sharedAudioCtx: AudioContext | null = null;
 
 export function playArcadeTone(freq: number, duration = 0.08, type: OscillatorType = 'sine', gainPeak = 0.045): void {
@@ -82,6 +96,190 @@ export function mountCoderTierPrompt({
   host.appendChild(card);
 }
 
+export function mountEngineXTierPrompt({
+  host,
+  query,
+  compact = false,
+  onPick,
+  onCancel,
+}: {
+  host: HTMLElement;
+  query: string;
+  compact?: boolean;
+  onPick: (tier: EngineXTierId) => void;
+  onCancel?: () => void;
+}): void {
+  host.innerHTML = '';
+  const card = mk('div', 'coder-tier-card enginex' + (compact ? ' compact' : ''));
+  const hdr = mk('div', 'coder-tier-hdr');
+  const title = mk('div', 'coder-tier-title', '🧊 DDG Engine X — Choose 3D Build Depth');
+  const qPreview = mk('div', 'coder-tier-query', `"${query.length > 76 ? query.slice(0, 76) + '…' : query}"`);
+  hdr.append(title, qPreview);
+  card.appendChild(hdr);
+
+  const grid = mk('div', 'coder-tier-grid');
+  ENGINE_X_TIER_ORDER.forEach((id) => {
+    const cfg = ENGINE_X_TIER_CONFIG[id];
+    const btn = mk('button', 'coder-tier-opt enginex ' + id);
+    btn.type = 'button';
+    const top = mk('div', 'coder-tier-opt-top');
+    top.append(mk('span', 'coder-tier-badge', cfg.badge), mk('span', 'coder-tier-time', cfg.durationLabel));
+    const lbl = mk('div', 'coder-tier-opt-name', cfg.label);
+    const desc = mk('div', 'coder-tier-opt-desc', cfg.desc);
+    btn.append(top, lbl, desc);
+    btn.onclick = () => onPick(id);
+    grid.appendChild(btn);
+  });
+  card.appendChild(grid);
+
+  if (onCancel) {
+    const foot = mk('div', 'coder-tier-foot');
+    const hint = mk(
+      'span',
+      '',
+      'Self-contained HTML5 Canvas 3D engine — auto-opens Build Lounge so you can watch Shorts or play mini-games during heavy passes.'
+    );
+    hint.style.opacity = '0.75';
+    const cBtn = mk('button', 'btn', 'Cancel');
+    cBtn.type = 'button';
+    cBtn.style.cssText = 'padding:5px 12px;font-size:11.5px;';
+    cBtn.onclick = onCancel;
+    foot.append(hint, cBtn);
+    card.appendChild(foot);
+  }
+
+  host.appendChild(card);
+}
+
+let _activeModelPopoverClose: (() => void) | null = null;
+
+export function closeModelPickerPopover(): void {
+  if (_activeModelPopoverClose) {
+    const fn = _activeModelPopoverClose;
+    _activeModelPopoverClose = null;
+    fn();
+  }
+}
+
+export function openModelPickerPopover(
+  anchorEl: HTMLElement,
+  onSelect: (modelId: string) => void,
+  initialTab?: ModelCategoryId
+): void {
+  const existing = document.getElementById('ddg-model-picker-pop');
+  if (existing && existing.dataset.anchorId === (anchorEl.id || 'default')) {
+    closeModelPickerPopover();
+    return;
+  }
+  closeModelPickerPopover();
+
+  const curEntry = getModelEntry(settings.aiModel);
+  let activeTab: ModelCategoryId = initialTab || curEntry.category;
+
+  const pop = mk('div', 'model-picker-pop');
+  pop.id = 'ddg-model-picker-pop';
+  pop.dataset.anchorId = anchorEl.id || 'default';
+  pop.setAttribute('role', 'dialog');
+  pop.setAttribute('aria-label', 'Select AI Model');
+
+  const hdr = mk('div', 'mp-hdr');
+  hdr.appendChild(mk('div', 'mp-title', 'Select AI Model'));
+  const closeBtn = mk('button', 'mp-close', '×');
+  closeBtn.type = 'button';
+  closeBtn.setAttribute('aria-label', 'Close model picker');
+  hdr.appendChild(closeBtn);
+
+  const tabBar = mk('div', 'mp-tabs');
+  tabBar.setAttribute('role', 'tablist');
+  const listWrap = mk('div', 'mp-list');
+  const foot = mk('div', 'mp-foot');
+
+  const renderTabContent = () => {
+    tabBar.innerHTML = '';
+    MODEL_CATEGORY_TABS.forEach((tab) => {
+      const b = mk('button', 'mp-tab' + (activeTab === tab.id ? ' active' : ''), tab.shortLabel);
+      b.title = tab.label;
+      b.type = 'button';
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', String(activeTab === tab.id));
+      b.onclick = (e) => {
+        e.stopPropagation();
+        activeTab = tab.id;
+        renderTabContent();
+      };
+      tabBar.appendChild(b);
+    });
+
+    const tabMeta = MODEL_CATEGORY_TABS.find((t) => t.id === activeTab);
+    foot.textContent = tabMeta ? tabMeta.desc : '';
+
+    listWrap.innerHTML = '';
+    getModelsByCategory(activeTab).forEach((m) => {
+      const isActive = settings.aiModel === m.id;
+      const row = mk('button', `mp-item ${m.accent || 'default'}${isActive ? ' active' : ''}`);
+      row.type = 'button';
+
+      const iconBox = mk('span', 'mp-item-icon', m.icon);
+      const body = mk('span', 'mp-item-body');
+      const topLine = mk('span', 'mp-item-top');
+      topLine.appendChild(mk('span', 'mp-item-name', m.label));
+      if (m.badge) {
+        topLine.appendChild(mk('span', 'mp-item-tag', isActive ? `${m.badge} · Active` : m.badge));
+      } else if (isActive) {
+        topLine.appendChild(mk('span', 'mp-item-tag', 'Active'));
+      }
+      body.append(topLine, mk('span', 'mp-item-desc', m.desc));
+      row.append(iconBox, body);
+      row.onclick = (e) => {
+        e.stopPropagation();
+        closeModelPickerPopover();
+        onSelect(m.id);
+      };
+      listWrap.appendChild(row);
+    });
+  };
+
+  renderTabContent();
+  pop.append(hdr, tabBar, listWrap, foot);
+  document.body.appendChild(pop);
+
+  const rect = anchorEl.getBoundingClientRect();
+  const popW = Math.min(492, window.innerWidth - 20);
+  pop.style.width = `${popW}px`;
+  const estH = 310;
+  let left = rect.left;
+  if (left + popW > window.innerWidth - 10) left = window.innerWidth - popW - 10;
+  if (left < 10) left = 10;
+  let top = rect.bottom + 6;
+  if (top + estH > window.innerHeight - 10 && rect.top > estH + 12) {
+    top = rect.top - estH - 6;
+  } else if (top + estH > window.innerHeight - 10) {
+    top = Math.max(10, window.innerHeight - estH - 10);
+  }
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+
+  const onOutside = (e: MouseEvent) => {
+    const tgt = e.target as Node | null;
+    if (tgt && (pop.contains(tgt) || anchorEl.contains(tgt))) return;
+    closeModelPickerPopover();
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') closeModelPickerPopover();
+  };
+  closeBtn.onclick = () => closeModelPickerPopover();
+  setTimeout(() => {
+    document.addEventListener('mousedown', onOutside, true);
+    document.addEventListener('keydown', onKey, true);
+  }, 0);
+
+  _activeModelPopoverClose = () => {
+    document.removeEventListener('mousedown', onOutside, true);
+    document.removeEventListener('keydown', onKey, true);
+    pop.remove();
+  };
+}
+
 export interface BuildLoungeController {
   element: HTMLElement;
   setProgress: (pct: number, stage?: string) => void;
@@ -90,14 +288,24 @@ export interface BuildLoungeController {
   destroy: () => void;
 }
 
+export interface CustomLoungeConfig {
+  badge: string;
+  label: string;
+  usesArcadeLounge: boolean;
+  autoOpenArcade: boolean;
+  readyLabel?: string;
+}
+
 export function createBuildLounge({
   tierId,
   compact = false,
+  customConfig,
 }: {
   tierId: CoderTierId;
   compact?: boolean;
+  customConfig?: CustomLoungeConfig;
 }): BuildLoungeController {
-  const cfg = CODER_TIER_CONFIG[tierId];
+  const cfg = customConfig || CODER_TIER_CONFIG[tierId];
   const root = mk('div', 'build-lounge' + (compact ? ' compact' : ''));
 
   const progHdr = mk('div', 'lounge-prog-hdr');
@@ -117,8 +325,9 @@ export function createBuildLounge({
 
   const readyBanner = mk('div', 'lounge-ready-banner');
   readyBanner.style.display = 'none';
-  const readyText = mk('span', '', '100% Complete — Your game is ready.');
-  const openBtn = mk('button', 'btn btn-accent', 'Show Game / Code');
+  const readyMsg = customConfig?.readyLabel ? `100% Complete — ${customConfig.readyLabel}` : '100% Complete — Your game is ready.';
+  const readyText = mk('span', '', readyMsg);
+  const openBtn = mk('button', 'btn btn-accent', customConfig?.readyLabel ? 'Show Image' : 'Show Game / Code');
   openBtn.type = 'button';
   readyBanner.append(readyText, openBtn);
 
@@ -160,7 +369,7 @@ export function createBuildLounge({
   let gameCanvasSlot: HTMLElement | null = null;
   let optInRow: HTMLElement | null = null;
 
-  const ensureArcadeMounted = () => {
+  const ensureArcadeMounted = (initialKind?: MiniGameKind) => {
     if (stageBox || destroyed) return;
     stageBox = mk('div', 'lounge-arcade');
     const bar = mk('div', 'lounge-arcade-bar');
@@ -168,11 +377,12 @@ export function createBuildLounge({
     const rightBtns = mk('div', 'lounge-arcade-acts');
 
     const games: Array<[MiniGameKind, string]> = [
+      ['shorts', '▶ Shorts (5B)'],
       ['snake', '🐍 Snake'],
       ['minesweeper', '💣 Minesweeper'],
       ['breakout', '🧱 Breakout'],
     ];
-    let activeGame: MiniGameKind = 'snake';
+    let activeGame: MiniGameKind = initialKind || _preferredLoungeTab;
     const tabBtns: Record<string, HTMLButtonElement> = {};
 
     const markInteracted = () => {
@@ -185,10 +395,20 @@ export function createBuildLounge({
       activeCleanup?.();
       activeCleanup = null;
       activeGame = kind;
+      _preferredLoungeTab = kind;
       Object.entries(tabBtns).forEach(([k, b]) => b.classList.toggle('active', k === kind));
       if (!gameCanvasSlot) return;
       gameCanvasSlot.innerHTML = '';
-      if (kind === 'snake') {
+      if (kind === 'shorts') {
+        const ctrl = mountYtShortsFeed({
+          host: gameCanvasSlot,
+          compact,
+          embedded: true,
+          onInteract: markInteracted,
+          isSoundOn: () => soundOn,
+        });
+        activeCleanup = () => ctrl.destroy();
+      } else if (kind === 'snake') {
         activeCleanup = mountLoungeSnake(gameCanvasSlot, compact, () => soundOn, markInteracted);
       } else if (kind === 'minesweeper') {
         activeCleanup = mountLoungeMinesweeper(gameCanvasSlot, compact, () => soundOn, markInteracted);
@@ -210,7 +430,7 @@ export function createBuildLounge({
 
     const sndBtn = mk('button', 'btn', '🔊');
     sndBtn.type = 'button';
-    sndBtn.title = 'Toggle Arcade Sound';
+    sndBtn.title = 'Toggle Sound';
     sndBtn.style.cssText = 'padding:3px 9px;font-size:11px;';
     sndBtn.onclick = () => {
       soundOn = !soundOn;
@@ -219,7 +439,7 @@ export function createBuildLounge({
 
     const fsBtn = mk('button', 'btn', '⛶');
     fsBtn.type = 'button';
-    fsBtn.title = 'Play Full Screen While Building';
+    fsBtn.title = 'Full Screen While Waiting';
     fsBtn.style.cssText = 'padding:3px 9px;font-size:11px;';
     const fsHostParent = stageBox;
     fsBtn.onclick = () => {
@@ -241,7 +461,7 @@ export function createBuildLounge({
     bar.append(tabs, rightBtns);
     stageBox.append(bar, gameCanvasSlot);
     root.appendChild(stageBox);
-    mountGame('snake');
+    mountGame(activeGame);
   };
 
   if (cfg.usesArcadeLounge) {
@@ -249,16 +469,29 @@ export function createBuildLounge({
       ensureArcadeMounted();
     } else {
       optInRow = mk('div', 'lounge-optin-row');
-      const optNote = mk('span', 'lounge-optin-note', 'Want to pass the seconds while streaming?');
-      const playOptBtn = mk('button', 'btn lounge-play-optin', '🎮 Play Mini-Game While Waiting');
+      const optNote = mk('span', 'lounge-optin-note', 'Pass the time while waiting:');
+      const btnGroup = mk('div', 'lounge-optin-btns');
+
+      const shortsOptBtn = mk('button', 'btn lounge-play-optin', '▶ Scroll 5B Shorts');
+      shortsOptBtn.type = 'button';
+      shortsOptBtn.onclick = () => {
+        userPlayed = true;
+        optInRow?.remove();
+        optInRow = null;
+        ensureArcadeMounted('shorts');
+      };
+
+      const playOptBtn = mk('button', 'btn lounge-play-optin', '🎮 Mini-Games');
       playOptBtn.type = 'button';
       playOptBtn.onclick = () => {
         userPlayed = true;
         optInRow?.remove();
         optInRow = null;
-        ensureArcadeMounted();
+        ensureArcadeMounted('snake');
       };
-      optInRow.append(optNote, playOptBtn);
+
+      btnGroup.append(shortsOptBtn, playOptBtn);
+      optInRow.append(optNote, btnGroup);
       root.appendChild(optInRow);
     }
   }
@@ -300,6 +533,89 @@ export function createBuildLounge({
       readyBanner.style.display = 'flex';
     },
     hasUserInteracted: () => userPlayed,
+    destroy,
+  };
+}
+
+export interface ResponseWaitPanelController {
+  element: HTMLElement;
+  setStage: (txt: string) => void;
+  markReady: (onOpen: () => void) => void;
+  hasUserInteracted: () => boolean;
+  destroy: () => void;
+}
+
+export function createResponseWaitPanel({
+  initialStage = 'Scanning…',
+  compact = false,
+}: {
+  initialStage?: string;
+  compact?: boolean;
+}): ResponseWaitPanelController {
+  const root = mk('div', 'wait-shorts-wrap' + (compact ? ' compact' : ''));
+  const progEl = mk('div', 'ddg-progress-note', initialStage);
+  const skelBox = mk('div', 'wait-shorts-skels');
+  skelBox.append(mk('div', 'skel'), mk('div', 'skel'));
+
+  const readyBanner = mk('div', 'lounge-ready-banner');
+  readyBanner.style.display = 'none';
+  const readyTxt = mk('span', '', '✓ Response ready');
+  const openBtn = mk('button', 'btn btn-accent', 'Show Response');
+  openBtn.type = 'button';
+  readyBanner.append(readyTxt, openBtn);
+
+  const actionRow = mk('div', 'lounge-optin-row');
+  const note = mk('span', 'lounge-optin-note', 'Watch 5,000,000,000 YT Shorts while waiting:');
+  const openShortsBtn = mk('button', 'btn lounge-play-optin', '▶ Scroll 5B Shorts');
+  openShortsBtn.type = 'button';
+  actionRow.append(note, openShortsBtn);
+
+  const feedHost = mk('div', 'wait-shorts-host');
+  feedHost.style.display = 'none';
+
+  let destroyed = false;
+  let userOpened = false;
+  let shortsCtrl: ReturnType<typeof mountYtShortsFeed> | null = null;
+
+  openShortsBtn.onclick = () => {
+    if (destroyed) return;
+    userOpened = true;
+    actionRow.style.display = 'none';
+    skelBox.style.display = 'none';
+    feedHost.style.display = 'block';
+    shortsCtrl = mountYtShortsFeed({
+      host: feedHost,
+      compact,
+      onInteract: () => {
+        userOpened = true;
+      },
+    });
+  };
+
+  root.append(progEl, skelBox, readyBanner, actionRow, feedHost);
+
+  const destroy = () => {
+    if (destroyed) return;
+    destroyed = true;
+    shortsCtrl?.destroy();
+    shortsCtrl = null;
+  };
+
+  return {
+    element: root,
+    setStage: (txt: string) => {
+      if (!destroyed) progEl.textContent = txt;
+    },
+    markReady: (onOpen: () => void) => {
+      if (destroyed) return;
+      progEl.textContent = 'Response complete!';
+      openBtn.onclick = () => {
+        destroy();
+        onOpen();
+      };
+      readyBanner.style.display = 'flex';
+    },
+    hasUserInteracted: () => userOpened,
     destroy,
   };
 }

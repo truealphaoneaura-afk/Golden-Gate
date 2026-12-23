@@ -224,6 +224,7 @@ export function collectResumeSnapshot({ includeAI = true, includeWindows = true 
     aiDepth: normalizeDepthKey(settings.aiDepth),
     aiStyle: settings.aiStyle,
     aiGrounding: Boolean(settings.aiGrounding),
+    aiDeepThink: Boolean(settings.aiDeepThink),
   };
 
   const tabsOut = ddgState.tabs.map((t) => {
@@ -409,6 +410,7 @@ export function applyResumeSnapshot(snap: any) {
     settings.aiDepth = normalizeDepthKey(s.aiDepth);
     if (['concise', 'balanced', 'detailed', 'simple'].includes(s.aiStyle)) settings.aiStyle = s.aiStyle;
     settings.aiGrounding = Boolean(s.aiGrounding);
+    if (typeof s.aiDeepThink === 'boolean') settings.aiDeepThink = s.aiDeepThink;
   }
 
   const cleanVfs = sanitizeVfsObject(snap.vfs);

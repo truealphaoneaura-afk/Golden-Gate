@@ -18,6 +18,7 @@ import {
   mountNotes,
   mountSettings,
   mountTerminal,
+  mountYouTube,
   openAICatalog,
   openDDG,
   openEDU,
@@ -28,6 +29,17 @@ import {
   restoreMiniAIPill,
 } from './apps';
 import { generateResumeCode, mountResumeUI, openResumeModal, resumeFromCode } from './resume';
+import { mountAstral, openAstral, teardownAstral } from './astral';
+import { isStoreAppInstalled, mountAppStore, mountDriveMad, mountSlope, openAppStore } from './appstore';
+import {
+  mountColorPicker,
+  mountGame2048,
+  mountPixelPaint,
+  mountPomodoro,
+  mountSnake,
+  mountTodos,
+} from './miniapps';
+import { PACK_APP_IDS, mountPackApp } from './storepack';
 import {
   clearMiniAISession,
   getChromeMetrics,
@@ -385,9 +397,21 @@ export function openApp(id: string): void {
     music: mountMusic,
     calendar: mountCalendar,
     settings: mountSettings,
+    youtube: mountYouTube,
+    astral: mountAstral,
+    appstore: mountAppStore,
+    drivemad: mountDriveMad,
+    slope: mountSlope,
+    pomodoro: mountPomodoro,
+    todos: mountTodos,
+    game2048: mountGame2048,
+    snake: mountSnake,
+    paint: mountPixelPaint,
+    colors: mountColorPicker,
   };
   try {
-    mounters[id]?.(body);
+    if (PACK_APP_IDS.has(id)) mountPackApp(id, body);
+    else mounters[id]?.(body);
   } catch (err: unknown) {
     body.appendChild(mk('div', '', 'Error loading app: ' + (err instanceof Error ? err.message : 'unknown error')));
   }
@@ -547,6 +571,8 @@ export function renderDock(): void {
   if (!dock) return;
   dock.innerHTML = '';
   Object.entries(APP_META).forEach(([id, meta]) => {
+    const optionalStore = new Set(['drivemad', 'slope', 'pomodoro', 'todos', 'game2048', 'snake', 'paint', 'colors']);
+    if ((optionalStore.has(id) || PACK_APP_IDS.has(id)) && !isStoreAppInstalled(id) && !openWindows[id]) return;
     const btn = mk('button', 'dock-item' + (settings.dockMag ? ' mag' : '') + (openWindows[id] ? ' running' : ''));
     btn.style.background = meta.grad;
     btn.title = meta.title;
@@ -570,6 +596,18 @@ export function renderDesktopIcons(): void {
   const wrap = document.getElementById('desktop-icons');
   if (!wrap) return;
   wrap.innerHTML = '';
+
+  const storeMeta = APP_META.appstore;
+  const storeBtn = mk('button', 'desk-icon desk-app-icon') as HTMLButtonElement;
+  storeBtn.type = 'button';
+  storeBtn.setAttribute('aria-label', 'Open App Store');
+  storeBtn.title = storeMeta.title;
+  const storeBadge = mk('div', 'desk-app-badge', storeMeta.icon);
+  storeBadge.style.background = storeMeta.grad;
+  storeBtn.append(storeBadge, mk('span', 'desk-icon-label', storeMeta.title));
+  storeBtn.onclick = () => openAppStore();
+  wrap.appendChild(storeBtn);
+
   (vfs['/Desktop']?.children || []).slice(0, 8).forEach((name) => {
     const full = '/Desktop/' + name;
     const item = mk('div', 'desk-icon');
@@ -661,6 +699,11 @@ export function renderSpotlightResults(q: string): void {
     box.appendChild(b);
   });
   if (ql) {
+    const yt = mk('button', 'dd-item', `▶️ Search YouTube Videos: "${q.trim()}"`);
+    yt.onclick = () => {
+      toggleSpotlight();
+      openDDG('ddg://search?cat=videos&q=' + encodeURIComponent(q.trim()));
+    };
     const ai = mk('button', 'dd-item', `✨ Ask Mini AI: "${q.trim()}"`);
     ai.onclick = () => {
       toggleSpotlight();
@@ -671,7 +714,7 @@ export function renderSpotlightResults(q: string): void {
       toggleSpotlight();
       openDDG('ddg://search?q=' + encodeURIComponent(q.trim()));
     };
-    box.append(ai, sr);
+    box.append(yt, ai, sr);
   }
 }
 
@@ -684,6 +727,7 @@ function registerOSHooks(): void {
   osHooks.openApp = openApp;
   osHooks.focusWindow = focusWindow;
   osHooks.minimizeWindow = minimizeWindow;
+  osHooks.maximizeWindow = maximizeWindow;
   osHooks.closeWindow = closeWindow;
   osHooks.clampAllWindowsToViewport = clampAllWindowsToViewport;
   osHooks.renderDock = renderDock;
@@ -693,6 +737,7 @@ function registerOSHooks(): void {
   osHooks.openMiniAIQuery = openMiniAIQuery;
   osHooks.openEDU = openEDU;
   osHooks.openAICatalog = openAICatalog;
+  osHooks.openAstral = openAstral;
   osHooks.renderSettingsTab = renderSettingsTab;
   osHooks.ddgRenderChrome = ddgRenderChrome;
   osHooks.eduRefreshAllViews = eduRefreshAllViews;
@@ -715,9 +760,11 @@ export function bootMacOS(): () => void {
   bindClick('mb-apple', (el) => toggleMenu('apple-menu', el));
   bindClick('mb-app-name', () => openApp('settings'));
   bindClick('mb-browser', () => openDDG('ddg://home'));
+  bindClick('mb-youtube', () => openApp('youtube'));
   bindClick('mb-ai', () => openDDG('ddg://ai'));
   bindClick('mb-edu', () => openApp('edu'));
   bindClick('mb-catalog', () => openAICatalog());
+  bindClick('mb-astral', () => openAstral());
   bindClick('mb-input-mode', () => {
     openApp('settings');
     renderSettingsTab('touch');
@@ -744,6 +791,14 @@ export function bootMacOS(): () => void {
     closeMenus();
     openResumeModal();
   });
+  bindClick('am-astral', () => {
+    closeMenus();
+    openAstral();
+  });
+  bindClick('am-appstore', () => {
+    closeMenus();
+    openAppStore();
+  });
   bindClick('am-miniai', () => {
     closeMenus();
     openApp('miniai');
@@ -751,6 +806,10 @@ export function bootMacOS(): () => void {
   bindClick('am-edu', () => {
     closeMenus();
     openApp('edu');
+  });
+  bindClick('am-youtube', () => {
+    closeMenus();
+    openApp('youtube');
   });
   bindClick('am-breakout', () => {
     closeMenus();
@@ -828,6 +887,9 @@ export function bootMacOS(): () => void {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       toggleSpotlight();
+    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+      e.preventDefault();
+      openAstral();
     }
   };
   document.addEventListener('keydown', onDocKey);
@@ -852,6 +914,7 @@ export function bootMacOS(): () => void {
     spotIn?.removeEventListener('keydown', onSpotKey);
     document.removeEventListener('keydown', onDocKey);
     Object.keys(openWindows).forEach((id) => closeWindow(id, { preserveSession: true }));
+    teardownAstral();
     document.getElementById('touch-ctx-menu')?.remove();
     document.getElementById('resume-modal-ov')?.remove();
   };

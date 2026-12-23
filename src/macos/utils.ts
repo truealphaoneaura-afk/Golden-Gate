@@ -180,6 +180,28 @@ export function exitGameFullscreen(): void {
   cur.cleanup();
 }
 
+function tryRequestNativeFullscreen(el: HTMLElement): void {
+  try {
+    if (!document.fullscreenElement && typeof el.requestFullscreen === 'function') {
+      const p = el.requestFullscreen();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    }
+  } catch {
+    // ignore if iframe policy disallows native fullscreen
+  }
+}
+
+function tryExitNativeFullscreen(): void {
+  try {
+    if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+      const p = document.exitFullscreen();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    }
+  } catch {
+    // ignore
+  }
+}
+
 export function enterGameFullscreen({
   content,
   onExit,
@@ -202,6 +224,7 @@ export function enterGameFullscreen({
   stage.append(exitBtn, content);
   document.body.classList.add('game-fullscreen-active');
   document.body.appendChild(stage);
+  tryRequestNativeFullscreen(stage);
 
   let closed = false;
   const teardown = () => {
@@ -209,10 +232,16 @@ export function enterGameFullscreen({
     closed = true;
     window.removeEventListener('keydown', onKeyDown, true);
     window.removeEventListener('message', onMsg);
+    document.removeEventListener('fullscreenchange', onFsChange);
     document.body.classList.remove('game-fullscreen-active');
+    tryExitNativeFullscreen();
     onExit?.();
     stage.remove();
     if (_activeGameFs?.stage === stage) _activeGameFs = null;
+  };
+
+  const onFsChange = () => {
+    // Keep overlay open unless user pressed Escape or clicked Exit
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -234,18 +263,29 @@ export function enterGameFullscreen({
   exitBtn.onclick = () => exitGameFullscreen();
   window.addEventListener('keydown', onKeyDown, true);
   window.addEventListener('message', onMsg);
+  document.addEventListener('fullscreenchange', onFsChange);
 
   _activeGameFs = { stage, cleanup: teardown };
   return teardown;
 }
 
+export function injectGameRuntimeGuard(html: string): string {
+  const closeTag = '<' + '/script>';
+  const guard = `<script>(function(){var shown=false;function show(msg){if(shown)return;shown=true;var b=document.createElement('div');b.style.cssText='position:fixed;left:10px;right:10px;bottom:10px;z-index:99999;padding:8px 12px;border-radius:10px;background:rgba(127,29,29,0.94);border:1px solid rgba(248,113,113,0.8);color:#fee2e2;font:600 12px/1.4 system-ui,sans-serif;display:flex;justify-content:space-between;align-items:center;gap:10px;';var t=document.createElement('span');t.textContent='Runtime error: '+String(msg||'Script failed').slice(0,220);var x=document.createElement('button');x.textContent='×';x.style.cssText='background:none;border:0;color:#fff;font-size:16px;cursor:pointer;padding:0 4px;';x.onclick=function(){b.remove();};b.appendChild(t);b.appendChild(x);if(document.body)document.body.appendChild(b);else document.documentElement.appendChild(b);}window.addEventListener('error',function(e){if(e&&e.message)show(e.message+(e.lineno?' (line '+e.lineno+')':''));});window.addEventListener('unhandledrejection',function(e){var r=e&&e.reason;show(r&&r.message?r.message:String(r||'Unhandled promise rejection'));});})();${closeTag}`;
+  if (/<head[^>]*>/i.test(html)) {
+    return html.replace(/<head[^>]*>/i, (m) => `${m}${guard}`);
+  }
+  return guard + html;
+}
+
 export function injectEscBridgeToHtml(html: string): string {
   const closeTag = '<' + '/script>';
   const bridge = `<script>(function(){window.addEventListener('keydown',function(e){if(e.key==='Escape'){try{window.parent.postMessage({type:'gg27-game-fs-exit'},'*');}catch(_){}}},true);})();${closeTag}`;
-  if (/<\/body>/i.test(html)) {
-    return html.replace(/<\/body>/i, `${bridge}</body>`);
+  const guarded = injectGameRuntimeGuard(html);
+  if (/<\/body>/i.test(guarded)) {
+    return guarded.replace(/<\/body>/i, `${bridge}</body>`);
   }
-  return html + bridge;
+  return guarded + bridge;
 }
 
 export function renderSafeMarkdown(md: string): DocumentFragment {
@@ -300,7 +340,7 @@ export function renderSafeMarkdown(md: string): DocumentFragment {
           previewFrame.className = 'ddg-code-preview' + (looksJs ? ' js' : '');
           previewFrame.setAttribute('sandbox', 'allow-scripts');
           if (looksHtml) {
-            previewFrame.srcdoc = codeText;
+            previewFrame.srcdoc = injectGameRuntimeGuard(codeText);
           } else {
             const safeJs = codeText.replace(/<\/script>/gi, '<\\/script>');
             previewFrame.srcdoc = `<!DOCTYPE html><html><body style="margin:0;padding:10px;background:#090d16;color:#e2e8f0;font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;"><div id="out"></div><script>(function(){const out=document.getElementById('out');const write=(k,args)=>{const d=document.createElement('div');if(k==='err')d.style.color='#fca5a5';d.textContent=args.map(a=>{try{return typeof a==='object'?JSON.stringify(a):String(a);}catch{return String(a);}}).join(' ');out.appendChild(d);};console.log=(...a)=>write('log',a);console.info=(...a)=>write('log',a);console.warn=(...a)=>write('log',a);console.error=(...a)=>write('err',a);try{${safeJs}\nif(!out.childNodes.length){write('log',['(Executed with no console output)']);}}catch(e){write('err',['Error:',e&&e.message?e.message:String(e)]);}})();<\\/script></body></html>`;

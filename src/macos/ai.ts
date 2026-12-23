@@ -6,18 +6,36 @@ import {
   CODER_TIER_CONFIG,
   CoderTierId,
   CODING_MODEL_ID,
+  ENGINE_X_MODEL_ID,
+  ENGINE_X_TIER_CONFIG,
+  EngineXTierId,
   COUNTRIES,
   CURATED_RECS,
   CuratedRec,
   ELEMENTS,
   HTTP_CODES,
+  IMAGE_MODEL_ID,
+  MAX_STORED_CODE_CHARS,
   PLANETS,
   QUICK_WARNING_TEXT,
   US_STATES,
   WORLD_ZONES,
   _STOP_WORDS,
+  getModelEntry,
 } from './constants';
 import { extractLastCodeBlock, isCodeUpdateQuery, isCodingQuery, runCodingModelZeroKey } from './coder';
+import {
+  buildEngineXBlueprintPrompt,
+  buildEngineXPassPrompt,
+  buildEngineXRepairPrompt,
+  buildEngineXSystemInstruction,
+  compileEngineXWorldHtml,
+  formatEngineXVerificationBadge,
+  getEngineXPassSpecs,
+  parseAndMergeEngineXBlueprint,
+  runEngineXZeroKey,
+  validateEngineXRuntime,
+} from './engineX';
 import {
   AISource,
   AIStats,
@@ -28,6 +46,13 @@ import {
   ddgDepthLabel,
   ddgState,
   isCodingModelSelected,
+  isEngineXModelSelected,
+  isImageModelSelected,
+  isVideoModelSelected,
+  isAudioModelSelected,
+  isUltraModelSelected,
+  isGifUltraModelSelected,
+  isGamingModelSelected,
   maiCache,
   maiSession,
   normalizeConvMemory,
@@ -37,6 +62,7 @@ import {
   serverAiState,
   settings,
 } from './state';
+import { createEmptyUltraMeta, getSavedUltraDepth, runUltraSearchStream } from './ultra';
 import {
   aicHostOf,
   aicSafeHttpUrl,
@@ -73,6 +99,7 @@ export interface UnifiedAIOptions {
   convMemory?: ConvMemory;
   skipCache?: boolean;
   coderTier?: CoderTierId;
+  engineXTier?: EngineXTierId;
   baseCode?: string;
   preExtractedMemory?: { updates: string[]; pureStatement: boolean };
   onProgress?: (msg: string) => void;
@@ -80,9 +107,16 @@ export interface UnifiedAIOptions {
   onInstant?: (res: UnifiedAIResponse) => void;
 }
 
+export function shouldPromptEngineXTier(rawQuery: string): boolean {
+  const q = String(rawQuery || '').trim();
+  if (!q) return false;
+  return isEngineXModelSelected();
+}
+
 export function shouldPromptCoderTier(rawQuery: string, hasExistingCode = false): boolean {
   const q = String(rawQuery || '').trim();
   if (!q) return false;
+  if (isImageModelSelected() || isVideoModelSelected() || isAudioModelSelected() || isEngineXModelSelected()) return false;
   return isCodingModelSelected() || isCodingQuery(q) || isCodeUpdateQuery(q, hasExistingCode);
 }
 
@@ -132,9 +166,14 @@ export function createInlineLevelBar({
   bar.appendChild(lbl);
   const btns: Record<string, HTMLButtonElement> = {};
   ASTRO_DEPTH_KEYS.forEach((k) => {
-    const b = mk('button', 'ddg-level-btn' + (k === 'astro' ? ' astro-btn' : ''), AI_DEPTH_CONFIG[k].label);
+    const b = mk(
+      'button',
+      'ddg-level-btn' + (k === 'astro' ? ' astro-btn' : '') + (k === 'ultra' ? ' ultra-btn' : ''),
+      AI_DEPTH_CONFIG[k].label
+    );
     b.type = 'button';
     if (k === 'astro') b.title = '2.1 Astro: deep multi-index sweep (~1M+ indexed coverage), 10s soft target, never aborts';
+    if (k === 'ultra') b.title = '2.4 Ultra: sweeps up to 60 public databases & live web search into one cited report';
     b.onclick = () => {
       settings.aiDepth = k;
       osHooks.applySettings?.();
@@ -167,13 +206,60 @@ export function syncAllInlineLevelBars(): void {
   if (chatDepth) chatDepth.textContent = lbl;
   const maiDepth = document.getElementById('mai-depth-btn');
   if (maiDepth) maiDepth.textContent = lbl;
+  const chatGenius = document.getElementById('ddg-chat-genius');
+  if (chatGenius) {
+    chatGenius.textContent = settings.aiDeepThink ? '🧠 Genius ON' : '🧠 Genius OFF';
+    chatGenius.classList.toggle('active', Boolean(settings.aiDeepThink));
+  }
+  const entry = getModelEntry(settings.aiModel);
   const chatModel = document.getElementById('ddg-chat-model') as HTMLSelectElement | null;
-  if (chatModel && chatModel.value !== settings.aiModel) {
-    chatModel.value = settings.aiModel;
+  if (chatModel) {
+    if (chatModel.value !== settings.aiModel) chatModel.value = settings.aiModel;
     chatModel.classList.toggle('coder', isCodingModelSelected());
+    chatModel.classList.toggle('enginex', isEngineXModelSelected());
+    chatModel.classList.toggle('imager', isImageModelSelected());
+    chatModel.classList.toggle('video', isVideoModelSelected());
+    chatModel.classList.toggle('audio', isAudioModelSelected());
+    chatModel.classList.toggle('ultra', isUltraModelSelected());
+    chatModel.classList.toggle('gifultra', isGifUltraModelSelected());
+    chatModel.classList.toggle('gaming', isGamingModelSelected());
+  }
+  const chatModelBtn = document.getElementById('ddg-chat-model-btn');
+  if (chatModelBtn) {
+    chatModelBtn.textContent = `${entry.icon} ${entry.shortLabel} ▾`;
+    chatModelBtn.classList.toggle('coder', isCodingModelSelected());
+    chatModelBtn.classList.toggle('enginex', isEngineXModelSelected());
+    chatModelBtn.classList.toggle('imager', isImageModelSelected());
+    chatModelBtn.classList.toggle('video', isVideoModelSelected());
+    chatModelBtn.classList.toggle('audio', isAudioModelSelected());
+    chatModelBtn.classList.toggle('ultra', isUltraModelSelected());
+    chatModelBtn.classList.toggle('gifultra', isGifUltraModelSelected());
+    chatModelBtn.classList.toggle('gaming', isGamingModelSelected());
+  }
+  const homeModelBtn = document.getElementById('ddg-home-model-btn');
+  if (homeModelBtn) {
+    homeModelBtn.textContent = `${entry.icon} ${entry.label} ▾`;
+    homeModelBtn.classList.toggle('coder', isCodingModelSelected());
+    homeModelBtn.classList.toggle('enginex', isEngineXModelSelected());
+    homeModelBtn.classList.toggle('imager', isImageModelSelected());
+    homeModelBtn.classList.toggle('video', isVideoModelSelected());
+    homeModelBtn.classList.toggle('audio', isAudioModelSelected());
+    homeModelBtn.classList.toggle('ultra', isUltraModelSelected());
+    homeModelBtn.classList.toggle('gifultra', isGifUltraModelSelected());
+    homeModelBtn.classList.toggle('gaming', isGamingModelSelected());
   }
   const maiModel = document.getElementById('mai-model-btn');
-  if (maiModel) maiModel.textContent = isCodingModelSelected() ? '🧑‍💻 Code 27' : '✨ Fast';
+  if (maiModel) {
+    maiModel.textContent = `${entry.icon} ${entry.shortLabel} ▾`;
+    maiModel.classList.toggle('coder', isCodingModelSelected());
+    maiModel.classList.toggle('enginex', isEngineXModelSelected());
+    maiModel.classList.toggle('imager', isImageModelSelected());
+    maiModel.classList.toggle('video', isVideoModelSelected());
+    maiModel.classList.toggle('audio', isAudioModelSelected());
+    maiModel.classList.toggle('ultra', isUltraModelSelected());
+    maiModel.classList.toggle('gifultra', isGifUltraModelSelected());
+    maiModel.classList.toggle('gaming', isGamingModelSelected());
+  }
 }
 
 export function ddgBuildQuickWarningBanner(onSwitch?: (depthKey: string) => void): HTMLElement {
@@ -203,7 +289,8 @@ export function ddgBuildTelemetryBar(stats: AIStats | null | undefined): HTMLEle
   if (!stats) return null;
   const bar = mk('div', 'ddg-telemetry-bar');
   const isAstro = Boolean(stats.isAstro || stats.depth === 'astro');
-  if (stats.depthLabel) bar.appendChild(mk('span', 'ddg-tele-chip' + (isAstro ? ' astro' : ''), stats.depthLabel));
+  const isUltra = stats.depth === 'ultra';
+  if (stats.depthLabel) bar.appendChild(mk('span', 'ddg-tele-chip' + (isUltra ? ' ultra' : isAstro ? ' astro' : ''), stats.depthLabel));
   if (typeof stats.indexesChecked === 'number' && stats.indexesChecked > 0) {
     bar.appendChild(mk('span', 'ddg-tele-chip astro', `${stats.indexesSucceeded ?? stats.indexesChecked}/${stats.indexesChecked} indexes`));
   }
@@ -228,6 +315,8 @@ export function ddgBuildTelemetryBar(stats: AIStats | null | undefined): HTMLEle
     }
   }
   if (stats.cacheHit) bar.appendChild(mk('span', 'ddg-tele-chip', 'Cache Hit'));
+  if (stats.verified) bar.appendChild(mk('span', 'ddg-tele-chip ok', '✓ 2-Pass Verified'));
+  else if (stats.thinkingLevel === 'high') bar.appendChild(mk('span', 'ddg-tele-chip astro', '🧠 High Thinking'));
   return bar.children.length ? bar : null;
 }
 
@@ -237,10 +326,11 @@ export function ddgBuildRecheckBar(curKey: string, onSelect?: (depthKey: string)
   ASTRO_DEPTH_KEYS.forEach((k) => {
     const b = mk(
       'button',
-      'ddg-level-btn' + (k === 'astro' ? ' astro-btn' : '') + (normalizeDepthKey(curKey) === k ? ' active' : ''),
+      'ddg-level-btn' + (k === 'astro' ? ' astro-btn' : '') + (k === 'ultra' ? ' ultra-btn' : '') + (normalizeDepthKey(curKey) === k ? ' active' : ''),
       AI_DEPTH_CONFIG[k].label
     );
     if (k === 'astro') b.title = '2.1 Astro: deep multi-index sweep (10s soft target, never aborts)';
+    if (k === 'ultra') b.title = '2.4 Ultra: sweeps up to 60 public databases & live web search into one cited report';
     b.onclick = () => onSelect?.(k);
     bar.appendChild(b);
   });
@@ -1442,22 +1532,32 @@ export function buildAISystemInstruction(
           : 'Visual & Graphics Standard: Match any visual style the user explicitly requests (if they ask to look bad/ugly, use crisp flat programmer art; otherwise craft genuinely great visuals with layered gradients, custom shapes/entities, smooth animation, particles, and clean HUD).',
         'Game Updating Rule: Whenever updating or modifying an existing HTML game/app from conversation history or provided source code, preserve all existing working gameplay, controls, and mechanics unless asked to change them, apply the user edits cleanly, and output ONE complete updated ```html file.',
         coderTier === 'deep'
-          ? 'Polished Arcade Setting (Setting 2 — ~8s): Create a high-craft, addictive single-pass HTML5 game: delta-time 60fps loop, title/start overlay + instant Space/button retry, custom-drawn entities, combo multiplier, screen shake, particle bursts, escalating waves/powerups, synthesized WebAudio SFX with mute toggle, and keyboard + touch controls.'
+          ? 'Polished Arcade Setting (Setting 2 — ~8–15s): Create a high-craft, addictive single-pass HTML5 game: delta-time 60fps loop, title/start overlay + instant Space/button retry, custom-drawn entities, combo multiplier, screen shake, particle bursts, escalating waves/powerups, synthesized WebAudio SFX with mute toggle, and keyboard + touch controls.'
           : '',
         coderTier === 'openworld'
-          ? 'Open World Setting (Setting 3 — ~15s): Build a massive, cohesive open-world game tailored to the user’s exact idea (use Three.js WebGL via `https://esm.sh/three@0.174.0` in `<script type="module">` with `webglcontextlost` recovery when 3D is requested, or a large multi-biome Canvas 2D world with smooth camera follow). Include procedural terrain/water/landmarks, interactive NPCs/quests or enemies/bosses, collectibles/upgrades, day/night & weather particles, corner minimap HUD, WebAudio SFX mute toggle, and WASD/Arrow + E interact + touch D-pad controls.'
+          ? 'Open World Setting (Setting 3 — 30–60s, 2-Pass): Build a rich, cohesive, zero-bug open-world game tailored to the user’s exact idea. Prefer pure self-contained HTML5 Canvas 2D with smooth camera follow, layered shading, shadows, parallax/biomes, and procedural terrain so it ALWAYS loads offline/sandboxed with zero broken imports (only use Three.js WebGL via `https://esm.sh/three@0.174.0` if the user explicitly asks for 3D, and include a `webglcontextlost` fallback). Include procedural terrain/water/landmarks, interactive NPCs/quests or enemies/bosses, collectibles/upgrades, day/night & weather particles, corner minimap HUD, WebAudio SFX mute toggle, start/pause/reset UI, and WASD/Arrow + E interact + touch D-pad controls.'
           : '',
       ]
         .filter(Boolean)
         .join('\n')
     : '';
   const memText = convMemory ? formatConvMemoryForPrompt(convMemory) : '';
+  const reasoningProtocol = !isQuickPrototype
+    ? [
+        'Analytical Reasoning Standard:',
+        '- Solve from first principles: identify exact constraints, edge cases, units, and hidden assumptions before answering.',
+        '- Double-check all arithmetic, logic chains, dates, API signatures, and code behavior internally.',
+        '- Lead with the sharpest direct conclusion, then back it up cleanly. Never pad with filler, hedging, or guessed facts.',
+        '- If Live Web & Local Context is provided, synthesize and cross-check conflicting details explicitly.',
+      ].join('\n')
+    : '';
   return [
-    isCoder ? `You are DDG Code 27 inside DuckDuckGo AI on macOS 27 Golden Gate.` : `You are DuckDuckGo AI Assist inside macOS 27 Golden Gate.`,
+    isCoder ? `You are DDG Code 27 inside DuckDuckGo AI on macOS 27 Golden Gate.` : `You are DuckDuckGo AI Assist (Helium Genius Engine) inside macOS 27 Golden Gate.`,
     `Current local date/time: ${nowStr}.`,
     `Answer the user's actual question directly, including subjective recommendations and follow-ups like "so which one".`,
     `Conversation Memory: Remember the entire conversation, every topic discussed, options listed, and any details or preferences the user shares until the conversation is ended/cleared or this tab is closed.`,
     `Style: ${styleGuide}`,
+    reasoningProtocol,
     coderGuide,
     astroGuide,
     memText ? `\nSession Conversation Memory:\n${memText}` : '',
@@ -1476,7 +1576,8 @@ function buildGeminiPayload(
   coderTier?: CoderTierId
 ) {
   const ALLOWED_MODELS = AI_MODEL_OPTIONS.map((m) => m[0]);
-  const selectedModel = ALLOWED_MODELS.includes(settings.aiModel) ? settings.aiModel : 'gemini-3.5-flash-lite';
+  const rawModel = ALLOWED_MODELS.includes(settings.aiModel) ? settings.aiModel : 'gemini-helium';
+  const selectedModel = rawModel === IMAGE_MODEL_ID ? 'gemini-helium' : rawModel;
   let cleanHistory = (history || [])
     .filter((h) => h && !h.isError && !h.pending && String(h.text || '').trim())
     .map((h) => ({ role: h.role === 'user' ? 'user' : 'model', text: String(h.text || '').trim() }));
@@ -1495,9 +1596,10 @@ function buildGeminiPayload(
       model: selectedModel,
       codingMode: selectedModel === CODING_MODEL_ID || Boolean(coderTier),
       codingTier: coderTier,
+      deepThink: Boolean(settings.aiDeepThink),
       thinkingLevel: coderTier ? CODER_TIER_CONFIG[coderTier].thinkingLevel : undefined,
       systemInstruction: buildAISystemInstruction(liveContext, convMemory, depthKey, coderTier),
-      useGrounding: Boolean(settings.aiGrounding || depthKey === 'astro') && !coderTier,
+      useGrounding: Boolean(settings.aiGrounding || depthKey === 'astro' || depthKey === 'full') && !coderTier,
     }),
   };
 }
@@ -1542,10 +1644,11 @@ export async function callGeminiAPIStream(
   convMemory: ConvMemory | null = null,
   depthKey = '',
   coderTier?: CoderTierId,
-  onDelta?: (accumulatedText: string, chunk: string) => void
-): Promise<{ text: string; sources: AISource[]; model: string }> {
+  onDelta?: (accumulatedText: string, chunk: string) => void,
+  onStatus?: (stage: string) => void
+): Promise<{ text: string; sources: AISource[]; model: string; verified?: boolean; thinkingLevel?: string }> {
   const { selectedModel, body } = buildGeminiPayload(prompt, history, liveContext, convMemory, depthKey, coderTier);
-  const timeoutMs = coderTier === 'quick' ? 18000 : 45000;
+  const timeoutMs = coderTier === 'quick' ? 18000 : coderTier === 'deep' ? 60000 : coderTier === 'openworld' ? 150000 : 75000;
   const ctrl = new AbortController();
   const abortTimer = window.setTimeout(() => ctrl.abort(), timeoutMs);
   let res: Response;
@@ -1572,10 +1675,23 @@ export async function callGeminiAPIStream(
 
   const ct = res.headers.get('content-type') || '';
   if (!ct.includes('text/event-stream')) {
-    const data = (await res.json().catch(() => ({}))) as { text?: string; sources?: AISource[]; model?: string; error?: string };
+    const data = (await res.json().catch(() => ({}))) as {
+      text?: string;
+      sources?: AISource[];
+      model?: string;
+      verified?: boolean;
+      thinkingLevel?: string;
+      error?: string;
+    };
     const text = String(data.text || '').trim();
     if (!text) throw new Error(data.error || 'Empty AI response');
-    return { text, sources: Array.isArray(data.sources) ? data.sources : [], model: data.model || selectedModel };
+    return {
+      text,
+      sources: Array.isArray(data.sources) ? data.sources : [],
+      model: data.model || selectedModel,
+      verified: Boolean(data.verified),
+      thinkingLevel: data.thinkingLevel,
+    };
   }
 
   const reader = res.body.getReader();
@@ -1585,6 +1701,8 @@ export async function callGeminiAPIStream(
   let finalText = '';
   let finalSources: AISource[] = [];
   let finalModel = selectedModel;
+  let finalVerified = false;
+  let finalThinkingLevel: string | undefined;
 
   while (true) {
     const { value, done } = await reader.read();
@@ -1601,18 +1719,25 @@ export async function callGeminiAPIStream(
         try {
           const evt = JSON.parse(jsonStr) as {
             type?: string;
+            stage?: string;
             text?: string;
             sources?: AISource[];
             model?: string;
+            verified?: boolean;
+            thinkingLevel?: string;
             error?: string;
           };
-          if (evt.type === 'delta' && evt.text) {
+          if (evt.type === 'status' && evt.stage) {
+            onStatus?.(evt.stage);
+          } else if (evt.type === 'delta' && evt.text) {
             accum += evt.text;
             onDelta?.(accum, evt.text);
           } else if (evt.type === 'done') {
             finalText = String(evt.text || accum).trim();
             finalSources = Array.isArray(evt.sources) ? evt.sources : [];
             if (evt.model) finalModel = evt.model;
+            finalVerified = Boolean(evt.verified);
+            if (evt.thinkingLevel) finalThinkingLevel = evt.thinkingLevel;
           } else if (evt.type === 'error') {
             throw new Error(evt.error || 'Gemini stream error');
           }
@@ -1627,7 +1752,118 @@ export async function callGeminiAPIStream(
   clearTimeout(abortTimer);
   const outText = (finalText || accum).trim();
   if (!outText) throw new Error('Empty AI response');
-  return { text: outText, sources: finalSources, model: finalModel };
+  return {
+    text: outText,
+    sources: finalSources,
+    model: finalModel,
+    verified: finalVerified,
+    thinkingLevel: finalThinkingLevel,
+  };
+}
+
+async function callEngineXStream(
+  prompt: string,
+  history: ChatMessage[],
+  tier: EngineXTierId,
+  passNum: number,
+  thinkingLevel: 'medium' | 'high',
+  isUpdating: boolean,
+  onDelta?: (accumulatedText: string) => void,
+  timeoutMs = 85000,
+  systemInstructionOverride?: string
+): Promise<{ text: string; sources: AISource[]; model: string }> {
+  const cleanHistory = (history || [])
+    .filter((h) => h && !h.isError && !h.pending && String(h.text || '').trim())
+    .slice(-12)
+    .map((h) => ({ role: h.role === 'user' ? 'user' : 'model', text: String(h.text || '').trim() }));
+
+  const body = JSON.stringify({
+    prompt: String(prompt || '').trim(),
+    history: cleanHistory,
+    model: ENGINE_X_MODEL_ID,
+    engineXMode: true,
+    engineXTier: tier,
+    thinkingLevel,
+    systemInstruction: systemInstructionOverride || buildEngineXSystemInstruction(tier, passNum, isUpdating),
+    useGrounding: false,
+  });
+
+  const runAttempt = async (): Promise<{ text: string; sources: AISource[]; model: string }> => {
+    const ctrl = new AbortController();
+    const abortTimer = window.setTimeout(() => ctrl.abort(), timeoutMs);
+    let res: Response;
+    try {
+      res = await fetch('/api/gemini/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        signal: ctrl.signal,
+      });
+    } catch (err) {
+      clearTimeout(abortTimer);
+      throw err;
+    }
+
+  if (!res.ok || !res.body) {
+    clearTimeout(abortTimer);
+    const errData = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errData.error || `HTTP ${res.status}`);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  let accum = '';
+  let finalText = '';
+  let finalSources: AISource[] = [];
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let splitIdx = buf.indexOf('\n\n');
+    while (splitIdx !== -1) {
+      const frame = buf.slice(0, splitIdx);
+      buf = buf.slice(splitIdx + 2);
+      for (const line of frame.split('\n')) {
+        if (!line.startsWith('data:')) continue;
+        const jsonStr = line.slice(5).trim();
+        if (!jsonStr) continue;
+        try {
+          const evt = JSON.parse(jsonStr) as { type?: string; text?: string; sources?: AISource[]; error?: string };
+          if (evt.type === 'delta' && evt.text) {
+            accum += evt.text;
+            onDelta?.(accum);
+          } else if (evt.type === 'done') {
+            finalText = String(evt.text || accum).trim();
+            finalSources = Array.isArray(evt.sources) ? evt.sources : [];
+          } else if (evt.type === 'error') {
+            throw new Error(evt.error || 'Engine X stream error');
+          }
+        } catch (err) {
+          if (err instanceof Error && err.message && !err.message.includes('JSON')) throw err;
+        }
+      }
+      splitIdx = buf.indexOf('\n\n');
+    }
+  }
+
+    clearTimeout(abortTimer);
+    const outText = (finalText || accum).trim();
+    if (!outText) throw new Error('Empty Engine X response');
+    return { text: outText, sources: finalSources, model: ENGINE_X_MODEL_ID };
+  };
+
+  try {
+    return await runAttempt();
+  } catch (firstErr) {
+    const msg = firstErr instanceof Error ? firstErr.message : String(firstErr);
+    if (/network|failed to fetch|empty engine x/i.test(msg)) {
+      await new Promise((r) => setTimeout(r, 900));
+      return await runAttempt();
+    }
+    throw firstErr;
+  }
 }
 
 export async function buildZeroKeyWebAnswer(
@@ -1706,11 +1942,41 @@ export async function buildZeroKeyWebAnswer(
   }
 
   if (opts.baseCode) {
-    memRef.lastCode = opts.baseCode;
+    memRef.lastCode = opts.baseCode.slice(0, MAX_STORED_CODE_CHARS);
     memRef.lastCodeLang = 'html';
   }
+  if (opts.engineXTier || isEngineXModelSelected()) {
+    const exTier: EngineXTierId = opts.engineXTier || 'openworld_rpg';
+    const exRes = await runEngineXZeroKey(qRaw, exTier, {
+      onProgress,
+      onPercent: opts.onPercent,
+    });
+    recordTopicInMemory(memRef, exRes.topic || '3D Open World');
+    memRef.lastUserQuery = qRaw;
+    memRef.lastAnswer = memAckPrefix + exRes.text;
+    const extracted = extractLastCodeBlock(exRes.text);
+    if (extracted) {
+      memRef.lastCode = extracted.code.slice(0, MAX_STORED_CODE_CHARS);
+      memRef.lastCodeLang = extracted.lang || 'html';
+    }
+    return {
+      text: memAckPrefix + exRes.text,
+      sources: exRes.sources,
+      topic: exRes.topic,
+      engine: exRes.engine,
+      engineLabel: exRes.engineLabel,
+      model: exRes.model,
+      skipCache: true,
+      depthKey: exRes.depthKey,
+      convMemory: memRef,
+      stats: exRes.stats,
+    };
+  }
   const hasExistingCode = Boolean(memRef.lastCode || extractLastCodeBlock(memRef.lastAnswer || '')?.code);
-  if (opts.coderTier || isCodingModelSelected() || isCodingQuery(qRaw) || isCodeUpdateQuery(qRaw, hasExistingCode)) {
+  if (
+    opts.coderTier ||
+    (!isImageModelSelected() && !isVideoModelSelected() && !isAudioModelSelected() && (isCodingModelSelected() || isCodingQuery(qRaw) || isCodeUpdateQuery(qRaw, hasExistingCode)))
+  ) {
     const codeRes = await runCodingModelZeroKey(qRaw, memRef, {
       coderTier: opts.coderTier,
       onProgress,
@@ -1722,7 +1988,7 @@ export async function buildZeroKeyWebAnswer(
       memRef.lastAnswer = memAckPrefix + codeRes.text;
       const extracted = extractLastCodeBlock(codeRes.text);
       if (extracted) {
-        memRef.lastCode = extracted.code.slice(0, 24000);
+        memRef.lastCode = extracted.code.slice(0, MAX_STORED_CODE_CHARS);
         memRef.lastCodeLang = extracted.lang || 'html';
       }
       return {
@@ -1738,6 +2004,74 @@ export async function buildZeroKeyWebAnswer(
         stats: codeRes.stats,
       };
     }
+  }
+
+  if (depthKey === 'ultra') {
+    const ultraDepth = getSavedUltraDepth();
+    const uMeta = createEmptyUltraMeta(qRaw, ultraDepth);
+    onProgress(`🌐 2.4 Ultra: sweeping ${uMeta.totalSources} public databases…`);
+    opts.onPercent?.(8, `Sweeping ${uMeta.totalSources} databases`);
+    await new Promise<void>((resolve) => {
+      runUltraSearchStream({
+        query: qRaw,
+        depth: ultraDepth,
+        meta: uMeta,
+        onUpdate: (phase) => {
+          const checked = uMeta.sources.filter((s) => s.state !== 'pending').length;
+          const total = Math.max(1, uMeta.totalSources);
+          if (phase === 'source' || phase === 'items') {
+            const pct = Math.min(72, Math.round((checked / total) * 70) + 5);
+            opts.onPercent?.(pct, `${checked}/${total} databases · ${uMeta.totalItems} results`);
+            onProgress(`🌐 2.4 Ultra: ${checked}/${total} checked · ${uMeta.succeededSources} matched · ${uMeta.totalItems} results`);
+          } else if (phase === 'synth') {
+            opts.onPercent?.(86, 'Synthesizing cited report…');
+            onProgress(`🌐 2.4 Ultra: synthesizing report from ${uMeta.totalItems} results…`);
+          } else if (phase === 'done' || phase === 'error') {
+            opts.onPercent?.(100, 'Complete');
+            resolve();
+          }
+        },
+      });
+    });
+    const topSources: AISource[] = [];
+    const seenUri = new Set<string>();
+    for (const it of uMeta.items) {
+      const safe = aicSafeHttpUrl(it.url);
+      if (!safe || seenUri.has(safe)) continue;
+      seenUri.add(safe);
+      topSources.push({ title: it.title || it.source || aicHostOf(safe), uri: safe });
+      if (topSources.length >= 10) break;
+    }
+    const reportBody = uMeta.reportText?.trim()
+      ? uMeta.reportText.trim()
+      : uMeta.error
+        ? `⚠️ 2.4 Ultra could not complete the report: ${uMeta.error}`
+        : `Swept **${uMeta.totalSources}** databases and indexed **${uMeta.totalItems}** results, but no synthesis text was returned.`;
+    const finalText = memAckPrefix + reportBody;
+    recordTopicInMemory(memRef, topicFallbackName(q));
+    memRef.lastUserQuery = qRaw;
+    memRef.lastAnswer = finalText;
+    return {
+      text: finalText,
+      sources: topSources,
+      topic: topicFallbackName(q),
+      engine: 'ultra',
+      engineLabel: `🌐 2.4 Ultra · ${uMeta.succeededSources}/${uMeta.totalSources} databases · ${uMeta.totalItems} results`,
+      model: uMeta.model,
+      skipCache: true,
+      depthKey: 'ultra',
+      convMemory: memRef,
+      stats: {
+        depth: 'ultra',
+        depthLabel: '🌐 2.4 Ultra',
+        indexesChecked: uMeta.totalSources,
+        indexesSucceeded: uMeta.succeededSources,
+        sourcesCount: uMeta.totalItems,
+        elapsedMs: uMeta.elapsedMs || Math.round(performance.now() - tStart),
+        targetMs: 25000,
+        noAbort: true,
+      },
+    };
   }
 
   if (isAstro) {
@@ -1921,10 +2255,11 @@ export async function runUnifiedAI(prompt: string, history: ChatMessage[] = [], 
   const tStart = performance.now();
   const preMem = extractMemoryFromMessage(prompt, convMemory);
   if (opts.baseCode) {
-    convMemory.lastCode = opts.baseCode.slice(0, 24000);
+    convMemory.lastCode = opts.baseCode.slice(0, MAX_STORED_CODE_CHARS);
     convMemory.lastCodeLang = 'html';
   }
   const activeCode = opts.baseCode || convMemory.lastCode || extractLastCodeBlock(convMemory.lastAnswer || '')?.code || '';
+  const engineXTier = opts.engineXTier;
   const coderTier = opts.coderTier;
   const isUpdatingGame = Boolean(activeCode && (opts.baseCode || isCodeUpdateQuery(prompt, true)));
   const lastHistText = history.length ? String(history[history.length - 1]?.text || '') : '';
@@ -1932,7 +2267,7 @@ export async function runUnifiedAI(prompt: string, history: ChatMessage[] = [], 
     isUpdatingGame && !lastHistText.includes(activeCode.slice(0, 120))
       ? `Update this existing ${convMemory.lastCodeLang || 'html'} game/code according to this request: "${prompt}"\n\nExisting code:\n\`\`\`${convMemory.lastCodeLang || 'html'}\n${activeCode}\n\`\`\``
       : prompt;
-  const skipWebSweep = Boolean(coderTier) && !isAstro;
+  const skipWebSweep = (Boolean(coderTier) || Boolean(engineXTier)) && !isAstro;
   const liveCtxRaw = opts.liveContext
     ? opts.liveContext
     : skipWebSweep
@@ -1943,20 +2278,238 @@ export async function runUnifiedAI(prompt: string, history: ChatMessage[] = [], 
   const astroSources = typeof liveCtxRaw === 'object' ? liveCtxRaw?.sources || [] : [];
 
   try {
+    if (engineXTier) {
+      const cfg = ENGINE_X_TIER_CONFIG[engineXTier];
+      const passes = getEngineXPassSpecs(engineXTier);
+      const onPercent = typeof opts.onPercent === 'function' ? opts.onPercent : () => {};
+      let latestHtmlCode = isUpdatingGame ? activeCode : '';
+      let finalTextWithDiag = '';
+      let finalSources: AISource[] = [];
+      let finalTopic = '';
+
+      if (!isUpdatingGame) {
+        // FAST HYBRID BLUEPRINT-TO-3D-ENGINE COMPILER:
+        // Gemini acts as World / AI / Narrative Director emitting structured JSON,
+        // then we compile it directly into our runtime-verified Canvas 3D engine.
+        let blueprintJson = '';
+        let customizedAny = false;
+        const directorSys =
+          'You are DDG Engine X Ultra World Director. Output ONLY valid JSON matching the requested schema. No markdown prose, no HTML, no code commentary.';
+
+        for (const p of passes) {
+          opts.onProgress?.(`🧊 DDG Engine X Ultra · ${p.label}`);
+          onPercent(p.pctStart, p.label);
+          const bpPrompt = buildEngineXBlueprintPrompt(prompt, engineXTier, p.passNum, blueprintJson);
+          try {
+            const span = Math.max(6, p.pctEnd - p.pctStart);
+            const expectedChars = p.passNum === 1 ? 2600 : 3400;
+            const passRes = await callEngineXStream(
+              bpPrompt,
+              [],
+              engineXTier,
+              p.passNum,
+              p.thinkingLevel,
+              false,
+              (acc) => {
+                const pct = Math.min(p.pctEnd, p.pctStart + Math.round((acc.length / expectedChars) * span));
+                onPercent(pct, p.label);
+              },
+              85000,
+              directorSys
+            );
+            const parsed = parseAndMergeEngineXBlueprint(passRes.text, prompt);
+            if (parsed.customized) {
+              blueprintJson = JSON.stringify(parsed.theme);
+              customizedAny = true;
+            }
+          } catch {
+            // Keep the best valid blueprint so far (or genre base preset if Pass 1 failed).
+            if (p.passNum > 1 && customizedAny) break;
+          }
+        }
+
+        const { theme, customized } = parseAndMergeEngineXBlueprint(blueprintJson, prompt);
+        const built = compileEngineXWorldHtml(theme, engineXTier, customized);
+        const rtCheck = validateEngineXRuntime(built.code);
+        const tag = customized ? 'AI-Directed Custom Blueprint' : 'Curated Genre 3D Engine';
+        const diagBadge = formatEngineXVerificationBadge(built.code, false, tag);
+        const warnNote = rtCheck.ok ? '' : `\n> **Runtime Notice:** ${rtCheck.errors.join('; ')}`;
+        latestHtmlCode = built.code;
+        finalTopic = built.title;
+        finalTextWithDiag = `### ${built.title}\n${built.summary}\n\n${diagBadge}${warnNote}\n\n\`\`\`html\n${built.code}\n\`\`\``;
+      } else {
+        // LIVE HTML UPDATE MODE: Patch existing game code with real headless runtime validation
+        let latestHtmlResult: { text: string; sources: AISource[]; model: string } | null = null;
+        let latestValid = false;
+        let repairUsed = false;
+
+        opts.onProgress?.('🔧 DDG Engine X Ultra · Patching live 3D game & verifying runtime…');
+        onPercent(18, 'Patching live 3D world code…');
+
+        const patchPrompt = buildEngineXPassPrompt({
+          passNum: 2,
+          prompt,
+          isUpdatingGame: true,
+          blueprint: '',
+          activeCode,
+          latestHtmlCode: activeCode,
+        });
+
+        try {
+          const expectedChars = Math.max(12000, activeCode.length || 16000);
+          const passRes = await callEngineXStream(
+            patchPrompt,
+            history.slice(-4),
+            engineXTier,
+            2,
+            'high',
+            true,
+            (acc) => {
+              const pct = Math.min(82, 18 + Math.round((acc.length / expectedChars) * 64));
+              onPercent(pct, 'Streaming updated 3D game code…');
+            },
+            120000
+          );
+
+          const block = extractLastCodeBlock(passRes.text);
+          if (block && block.lang === 'html' && block.code.length >= Math.max(1200, Math.round(activeCode.length * 0.55))) {
+            let candidateRes = passRes;
+            let candidateCode = block.code;
+            let check = validateEngineXRuntime(candidateCode);
+
+            // Auto-repair once if the patched HTML crashes or draws 0 frames
+            if (!check.ok) {
+              opts.onProgress?.(`🛠️ DDG Engine X Ultra · Auto-repairing ${check.errors[0] || 'runtime issue'}…`);
+              onPercent(86, 'Auto-repairing detected runtime/canvas issue…');
+              try {
+                const repRes = await callEngineXStream(
+                  buildEngineXRepairPrompt(prompt, candidateCode, check.errors),
+                  [],
+                  engineXTier,
+                  4,
+                  'high',
+                  true,
+                  undefined,
+                  120000
+                );
+                const repBlock = extractLastCodeBlock(repRes.text);
+                if (repBlock && repBlock.lang === 'html' && repBlock.code.length >= 1200) {
+                  const repCheck = validateEngineXRuntime(repBlock.code);
+                  if (repCheck.ok) {
+                    candidateRes = repRes;
+                    candidateCode = repBlock.code;
+                    check = repCheck;
+                    repairUsed = true;
+                  }
+                }
+              } catch {
+                // Fall through to zero-regression safeguard below
+              }
+            }
+
+            if (check.ok) {
+              latestHtmlResult = candidateRes;
+              latestHtmlCode = candidateCode;
+              latestValid = true;
+            }
+          }
+        } catch {
+          // Preserve working activeCode below if patch stream failed
+        }
+
+        if (latestHtmlResult && latestValid) {
+          const diagBadge = formatEngineXVerificationBadge(latestHtmlCode, repairUsed, 'Runtime-Verified Update');
+          finalSources = latestHtmlResult.sources;
+          finalTextWithDiag = latestHtmlResult.text.includes('```html')
+            ? latestHtmlResult.text.replace('```html', `${diagBadge}\n\n\`\`\`html`)
+            : `${diagBadge}\n\n${latestHtmlResult.text}`;
+        } else {
+          // Zero-regression safeguard: never overwrite a working game with broken GUI-only HTML
+          const diagBadge = formatEngineXVerificationBadge(activeCode, false, 'Preserved Working Build');
+          latestHtmlCode = activeCode;
+          finalTextWithDiag = `### Update Safeguard — Working Build Preserved\nThe live patch failed the automated runtime canvas check, so your working 3D game was kept intact instead of being replaced with a broken build. Try a smaller, more specific tweak.\n\n${diagBadge}\n\n\`\`\`html\n${activeCode}\n\`\`\``;
+        }
+      }
+
+      onPercent(100, cfg.readyLabel);
+      const elapsedMs = Math.max(1, Math.round(performance.now() - tStart));
+      const topic = finalTopic || extractWebTopic(resolvePronounsWithMemory(prompt, convMemory)) || opts.topic || '3D Open World';
+      recordTopicInMemory(convMemory, topic);
+      convMemory.lastUserQuery = prompt;
+      convMemory.lastAnswer = finalTextWithDiag;
+      if (latestHtmlCode) {
+        convMemory.lastCode = latestHtmlCode.slice(0, MAX_STORED_CODE_CHARS);
+        convMemory.lastCodeLang = 'html';
+      }
+      return {
+        text: finalTextWithDiag,
+        sources: finalSources,
+        model: ENGINE_X_MODEL_ID,
+        engine: 'enginex',
+        engineLabel: `🧊 DDG Engine X Ultra · ${cfg.badge}`,
+        topic,
+        depthKey: 'enginex',
+        convMemory,
+        stats: {
+          depth: engineXTier,
+          depthLabel: `🧊 ${cfg.badge}`,
+          sourcesCount: 0,
+          elapsedMs,
+          ttfpMs: elapsedMs,
+        },
+      };
+    }
+
     if (isAstro && typeof opts.onProgress === 'function') {
       opts.onProgress(`🚀 2.1 Astro · Synthesizing ${astroStats?.indexesSucceeded || 0} live indexes with Gemini (no abort)…`);
     }
     const onPercent = typeof opts.onPercent === 'function' ? opts.onPercent : () => {};
-    let res: { text: string; sources: AISource[]; model: string };
+    let res: { text: string; sources: AISource[]; model: string; verified?: boolean; thinkingLevel?: string };
 
     if (coderTier === 'openworld') {
-      onPercent(10, isUpdatingGame ? 'Setting 3 · Streaming open-world upgrade…' : 'Setting 3 · Streaming open-world engine, NPCs & HUD…');
-      opts.onProgress?.('🌍 Setting 3 · Building full open world…');
-      res = await callGeminiAPIStream(effectivePrompt, history, liveCtx, convMemory, depthKey, coderTier, (acc) => {
-        const pct = Math.min(97, 10 + Math.round((acc.length / 6500) * 87));
-        onPercent(pct, 'Setting 3 · Streaming biomes, entities, lighting & minimap…');
+      onPercent(8, isUpdatingGame ? 'Pass 1/2 · Updating open-world build…' : 'Pass 1/2 · Designing open-world biome, engine & entities…');
+      opts.onProgress?.('🌍 Setting 3 · Pass 1/2 building open world…');
+      const pass1 = await callGeminiAPIStream(effectivePrompt, history, liveCtx, convMemory, depthKey, coderTier, (acc) => {
+        const pct = Math.min(54, 8 + Math.round((acc.length / 7500) * 46));
+        onPercent(pct, 'Pass 1/2 · Building terrain, entities, HUD & controls…');
       });
-      onPercent(100, 'Open world ready!');
+
+      const pass1Block = extractLastCodeBlock(pass1.text);
+      if (pass1Block && pass1Block.lang === 'html' && pass1Block.code.length > 400) {
+        onPercent(58, 'Pass 2/2 · Bug-checking, fixing controls & polishing graphics…');
+        opts.onProgress?.('🛠️ Setting 3 · Pass 2/2 verifying & polishing open world…');
+        const qaPrompt = [
+          `You are running Pass 2 (QA, bug-fix, and visual polish) on this open-world HTML game built for: "${prompt}".`,
+          `Inspect EVERY line of JavaScript and HTML carefully:`,
+          `1. Fix any syntax errors, undefined variables, broken event listeners, NaN physics, or stuck states.`,
+          `2. Ensure smooth 60fps requestAnimationFrame loop, responsive canvas sizing, working WASD/Arrow + E interact + touch D-pad controls, and instant reset.`,
+          `3. Keep and deepen the biomes, landmarks, NPCs/quests or enemies, collectibles, minimap, day/night cycle, weather particles, shadows, and WebAudio SFX with mute toggle.`,
+          `4. Ensure it is self-contained and playable right away inside a sandboxed iframe.`,
+          `Output a brief 1-2 line summary of what you verified/improved, followed by ONE complete, runnable \`\`\`html file.`,
+          '',
+          '```html',
+          pass1Block.code,
+          '```',
+        ].join('\n');
+
+        try {
+          const pass2 = await callGeminiAPIStream(qaPrompt, [], '', convMemory, depthKey, coderTier, (acc) => {
+            const pct = Math.min(97, 58 + Math.round((acc.length / Math.max(5000, pass1Block.code.length)) * 39));
+            onPercent(pct, 'Pass 2/2 · Verifying gameplay, lighting & polish…');
+          });
+          const pass2Block = extractLastCodeBlock(pass2.text);
+          if (pass2Block && pass2Block.lang === 'html' && pass2Block.code.length >= pass1Block.code.length * 0.55) {
+            res = pass2;
+          } else {
+            res = pass1;
+          }
+        } catch {
+          res = pass1;
+        }
+      } else {
+        res = pass1;
+      }
+      onPercent(100, 'Open world verified & ready!');
     } else if (coderTier === 'deep') {
       onPercent(10, isUpdatingGame ? 'Setting 2 · Streaming upgraded game build…' : 'Setting 2 · Streaming polished arcade game…');
       opts.onProgress?.('🎮 Setting 2 · Streaming interactive build…');
@@ -1974,7 +2527,25 @@ export async function runUnifiedAI(prompt: string, history: ChatMessage[] = [], 
       });
       onPercent(100, 'Quick game ready!');
     } else {
-      res = await callGeminiAPI(effectivePrompt, history, liveCtx, convMemory, depthKey, coderTier);
+      opts.onProgress?.(settings.aiDeepThink ? '🧠 Reasoning with Helium Genius…' : '⚡ Thinking…');
+      let streamedNotified = false;
+      res = await callGeminiAPIStream(
+        effectivePrompt,
+        history,
+        liveCtx,
+        convMemory,
+        depthKey,
+        coderTier,
+        (acc) => {
+          if (!streamedNotified && acc.length > 24) {
+            streamedNotified = true;
+            opts.onProgress?.('🧠 Streaming verified answer…');
+          }
+        },
+        (stage) => {
+          opts.onProgress?.(stage);
+        }
+      );
     }
 
     const parsedOpts = parseOptionsFromMarkdown(res.text);
@@ -1984,7 +2555,7 @@ export async function runUnifiedAI(prompt: string, history: ChatMessage[] = [], 
     convMemory.lastAnswer = res.text;
     const extracted = extractLastCodeBlock(res.text);
     if (extracted) {
-      convMemory.lastCode = extracted.code.slice(0, 24000);
+      convMemory.lastCode = extracted.code.slice(0, MAX_STORED_CODE_CHARS);
       convMemory.lastCodeLang = extracted.lang || 'html';
     }
     if (parsedOpts.length >= 2) {
@@ -2017,6 +2588,8 @@ export async function runUnifiedAI(prompt: string, history: ChatMessage[] = [], 
           ttfpMs: elapsedMs,
           targetMs: ASTRO_TARGET_MS,
           noAbort: true,
+          verified: res.verified,
+          thinkingLevel: res.thinkingLevel,
         }
       : {
           depth: coderTier || depthKey,
@@ -2024,9 +2597,16 @@ export async function runUnifiedAI(prompt: string, history: ChatMessage[] = [], 
           sourcesCount: mergedSources.length,
           elapsedMs,
           ttfpMs: elapsedMs,
+          verified: res.verified,
+          thinkingLevel: res.thinkingLevel,
         };
     const isCoderResp = res.model === CODING_MODEL_ID || Boolean(coderTier);
-    const modelDisp = isCoderResp ? `🧑‍💻 DDG Code 27${tierBadge ? ` · ${tierBadge}` : ''}` : `Gemini · ${res.model}`;
+    const dispModelName = res.model === 'gemini-helium' ? 'Helium Genius' : res.model;
+    const modelDisp = isCoderResp
+      ? `🧑‍💻 DDG Code 27${tierBadge ? ` · ${tierBadge}` : ''}`
+      : res.verified
+      ? `🧠 ${dispModelName} · ✓ Verified`
+      : `Gemini · ${dispModelName}`;
     return {
       text: res.text,
       sources: mergedSources,

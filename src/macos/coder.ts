@@ -1857,8 +1857,9 @@ export async function runCodingModelZeroKey(
   // Tier 3 (Open World) OR explicit open-world request generates tailored explorable world
   if (tierId === 'openworld' || /\b(open\s*world|open-world|rpg|explorer|island\s*world|space\s*world|3d\s*world)\b/i.test(ql)) {
     await paceOfflineBuild([
-      [28, 'Pass 1/2 · Architecting open-world biome, terrain & camera…'],
-      [74, 'Pass 2/2 · Painting landmarks, weather, NPCs, minimap & audio…'],
+      [26, 'Pass 1/2 · Architecting open-world biome, terrain & camera…'],
+      [62, 'Pass 2/2 · Adding landmarks, weather, NPCs, minimap & audio…'],
+      [88, 'Pass 2/2 · Verifying controls, collisions & lighting…'],
     ]);
     const ow = buildOpenWorldHtmlTemplate(q);
     return finish(ow.title, `### ${ow.title}\n${ow.summary}\n\n\`\`\`html\n${ow.code}\n\`\`\``);

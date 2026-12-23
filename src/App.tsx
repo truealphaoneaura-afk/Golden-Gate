@@ -24,6 +24,9 @@ export default function App() {
           <button className="mb-btn" id="mb-browser" type="button">
             Browser
           </button>
+          <button className="mb-btn" id="mb-youtube" type="button">
+            YouTube
+          </button>
           <button className="mb-btn" id="mb-ai" type="button">
             AI Chat
           </button>
@@ -32,6 +35,9 @@ export default function App() {
           </button>
           <button className="mb-btn" id="mb-catalog" type="button">
             Catalog
+          </button>
+          <button className="mb-btn" id="mb-astral" type="button" title="Control Astral 1.0 alpha (⌘J)">
+            Astral
           </button>
         </div>
         <div className="mb-group">
@@ -81,11 +87,20 @@ export default function App() {
           💾 Save / Resume Code…
         </button>
         <div className="dd-sep" />
+        <button className="dd-item" id="am-astral" type="button">
+          Control Astral 1.0 alpha
+        </button>
+        <button className="dd-item" id="am-appstore" type="button">
+          App Store…
+        </button>
         <button className="dd-item" id="am-miniai" type="button">
           Mini AI Turbo 2.0
         </button>
         <button className="dd-item" id="am-edu" type="button">
           EDU Essay Studio
+        </button>
+        <button className="dd-item" id="am-youtube" type="button">
+          YouTube &amp; 5B Shorts
         </button>
         <button className="dd-item" id="am-breakout" type="button">
           Play Breakout
